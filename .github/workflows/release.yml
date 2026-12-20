@@ -76,7 +76,7 @@ jobs:
           Compress-Archive -Path "$stage/*" -DestinationPath $archive -Force
           Remove-Item $stage -Recurse -Force
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pactox-${{ matrix.target }}
           path: pactox-${{ matrix.target }}.${{ matrix.ext }}
