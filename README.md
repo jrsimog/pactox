@@ -1,0 +1,358 @@
+<div align="center">
+
+# pactox
+
+**Prove your MCP contract before you ship.**
+
+All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdio` capture, contract lockfiles, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, anti-rug-pull security checks, and SARIF 2.1.0 CI gates in a single static binary.
+
+[![CI](https://github.com/jrsimog/pactox/actions/workflows/ci.yml/badge.svg)](https://github.com/jrsimog/pactox/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jrsimog/pactox?include_prereleases&sort=semver)](https://github.com/jrsimog/pactox/releases)
+[![Docs](https://img.shields.io/badge/docs-github%20pages-38bdf8.svg)](https://jrsimog.github.io/pactox/)
+[![Rust MSRV](https://img.shields.io/badge/MSRV-1.95%20%7C%20Edition%202024-orange.svg?logo=rust)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](./LICENSE-MIT)
+[![Security Policy](https://img.shields.io/badge/unsafe-forbid-success.svg)](./Cargo.toml)
+[![Offline First](https://img.shields.io/badge/server%20cost-%240%20%7C%20offline--first-brightgreen.svg)](#security-and-privacy)
+
+[30-Second Setup](#30-second-setup) · [Customize for Your Repo](#customize-for-your-repository) · [See It In Action](#see-it-in-action) · [Architecture](#architecture) · [Rule Catalog](#rule-catalog) · [Roadmap](#roadmap)
+
+</div>
+
+---
+
+## 30-Second Setup
+
+Zero hosted backend, zero JSON boilerplate, zero config required to start.
+
+### Step 1: Run it straight against your MCP server
+
+```bash
+pactox check --stdio "./target/release/my-mcp-server mcp"
+```
+
+### Step 2: Generate config and GitHub Action in one command
+
+```bash
+pactox init --github-workflow
+pactox snapshot --stdio "./target/release/my-mcp-server mcp"
+```
+
+### Step 3: Commit `.github/workflows/pactox.yml` and `mcp.lock.json`
+
+The minimal GitHub Action works out of the box and auto-detects `mcp.lock.json`:
+
+```yaml
+name: MCP Contract Audit
+
+on:
+  pull_request:
+
+jobs:
+  pactox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jrsimog/pactox@v0.1.0
+        with:
+          stdio: './target/release/my-mcp-server mcp'
+```
+
+Want GitHub Code Scanning alerts too? Add `permissions: { contents: read, security-events: write }` and `github/codeql-action/upload-sarif@v4` pointing to `pactox.sarif` (generated automatically).
+
+### Install Locally
+
+Download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS` and SLSA provenance) from [GitHub Releases](https://github.com/jrsimog/pactox/releases), or build from source:
+
+```bash
+cargo install --git https://github.com/jrsimog/pactox --bin pactox
+```
+
+---
+
+## Customize for Your Repository
+
+Start with defaults, then tailor only the controls your team cares about. Every setting can live in `.pactox.toml` (versioned with your repo) or be overridden inline in the GitHub Action or CLI.
+
+### Option A: Inline GitHub Action inputs
+
+| Input | Default | Description |
+| :--- | :--- | :--- |
+| `stdio` | `""` | Live MCP server command launched over `stdio` (recommended) |
+| `input` | `""` | Existing contract snapshot JSON (alternative to `stdio`) |
+| `baseline` | `""` | Explicit lockfile path for diffs and token deltas |
+| `auto-baseline` | `true` | Automatically diff against `mcp.lock.json` when present |
+| `baseline-mode` | `""` | Set `'true'` to only fail on newly introduced compat/security issues |
+| `providers` | `.pactox.toml` | Comma-separated profiles: `claude,gemini,openai,openai-strict,cursor,vscode` |
+| `fail-on` | `high` | Minimum security/annotation severity failing CI: `info`, `low`, `medium`, `high`, `critical` |
+| `max-tokens` | `4000` | Maximum total catalog tokens per LLM turn |
+| `max-delta` | `300` | Maximum token increase allowed per PR |
+| `timeout` | `15` | Per-request timeout in seconds for live `stdio` capture |
+| `config` | `.pactox.toml` | Custom path to a TOML config file |
+| `sarif-output` | `pactox.sarif` | Output path for the generated SARIF 2.1.0 report |
+| `version` | `auto` | Release tag matching the pinned action ref (or `latest` if not a `v*` tag) |
+
+### Option B: Versioned `.pactox.toml`
+
+Created by `pactox init` (see [`.pactox.example.toml`](./.pactox.example.toml)):
+
+```toml
+lockfile = "mcp.lock.json"
+spec_version = "2026-07-28"
+
+[compat]
+providers = ["claude", "gemini", "openai", "cursor", "vscode"]
+fail_on_warning = false
+
+[tokens]
+max_total = 4000
+max_delta = 300
+warn_per_tool = 350
+
+[security]
+unicode_scan = true
+ansi_scan = true
+annotation_audit = true
+fail_on = "high"
+
+[diff]
+fail_on_breaking = true
+detect_description_drift = true
+baseline_mode = false
+
+[smoke]
+timeout_seconds = 10
+read_only_only = true
+```
+
+Add `"openai-strict"` to `providers` (or pass `--providers openai-strict`) when targeting OpenAI strict structured outputs.
+
+---
+
+## Why `pactox`
+
+Teams shipping MCP servers face four failure modes that standard unit tests miss:
+
+1. **Silent breaking changes:** Removing a tool, adding a required parameter, tightening nested enums, changing `outputSchema`, removing resources or prompts, or relaxing `ToolAnnotations` breaks downstream agents with no SemVer warning.
+2. **Cross-provider schema rejections:** A JSON Schema that works in Claude Code can silently fail in **Gemini** (`$ref`, `additionalProperties`), **OpenAI strict mode** (opt-in `openai-strict` requiring `additionalProperties: false`), **Cursor**, or **VS Code**.
+3. **Unbounded context token tax:** Verbose descriptions and bloated schemas are injected into **every single LLM turn**, degrading latency and tool-selection accuracy before the user even writes a prompt.
+4. **Metadata poisoning and annotation drift:** Invisible Unicode tags, variation selectors, raw ANSI sequences (including inside JSON schemas), description edits, and `readOnlyHint: true` on mutating tools slip past human PR reviews.
+
+`pactox` replaces fragmented Node and Python scripts with **one deterministic Rust binary** built as the `oasdiff` + `buf` equivalent for MCP.
+
+---
+
+## Comparison With Existing Tools
+
+Based on a live GitHub audit of 50 MCP tooling repositories conducted on 2026-12-20:
+
+| Capability | `mcp-contracts` | `Adjureee/mcp-bench` | `cisco/mcp-scanner` | `agnix` | `0-co/agent-friend` | **`pactox`** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Single static Rust binary (no Node/Python) | No | No | No | Yes | No | **Yes** |
+| `mcp.lock.json` + `inputSchema` / `outputSchema` diff | Partial | No | No | No | No | **Yes** |
+| Automatic SemVer bump & baseline PR mode | No | No | No | No | No | **Yes** |
+| Live `stdio` + static JSON (HTTP planned v0.2) | Partial | `stdio` only | Yes | Static only | Static only | **Yes** |
+| Multi-LLM matrix: Claude, Gemini, OpenAI, `openai-strict`, Cursor, VS Code | No | No | No | No | No | **Yes** |
+| Token budget + per-tool warning + exact PR delta | No | No PR delta | No | No | Partial | **Yes** |
+| Unicode smuggling, ANSI, rug-pull & annotation audit | Basic | Partial | Yes | Partial | No | **Yes** |
+| Read-only safe smoke filtering (`readOnlyHint: true`) | Yes | Partial | No | No | No | **Yes** |
+| Step Summary (sanitized) + SARIF 2.1.0 + granular exit codes | Partial | No | Partial | Yes | No | **Yes** |
+| Optional BYOK semantic collision check | No | No | Yes | No | No | **Planned v0.3** |
+
+---
+
+## See It In Action
+
+### Terminal scorecard
+
+```text
+$ pactox check --stdio "./my-mcp-server mcp" --baseline mcp.lock.json
+
+pactox report - demo-mcp | Score: 70/100 (Grade C) | Tokens/turn: ~612
+Token delta vs baseline: +148
+[high]     PX-BRK-002 (tool:search_docs) - new required parameter `workspace` at `inputSchema` breaks existing callers
+[high]     PX-CMP-002 (tool:search_docs) - Gemini rejects `$ref` keywords inside tool schema (at `inputSchema.properties.filter`)
+[medium]   PX-SEC-003 (tool:list_items)  - tool description text changed between snapshots
+Capture timing: initialize 14ms, tools/list 3ms
+```
+
+### Pull Request Check Summary (sanitized Markdown)
+
+```markdown
+## pactox report: `demo-mcp`
+
+- **Score:** 70/100 (Grade **C**)
+- **Estimated tokens/turn:** ~612
+- **Findings:** 3
+
+| Severity | Rule | Target | Message |
+| :--- | :--- | :--- | :--- |
+| high | `PX-BRK-002` | `tool:search_docs` | new required parameter `workspace` at `inputSchema` breaks existing callers |
+| high | `PX-CMP-002` | `tool:search_docs` | Gemini rejects `$ref` keywords inside tool schema (at `inputSchema.properties.filter`) |
+| medium | `PX-SEC-003` | `tool:list_items` | tool description text changed between snapshots |
+```
+
+Standalone `@mentions` are wrapped in inline code ticks, HTML angle brackets are escaped, and pipe characters are escaped automatically with zero invisible Unicode characters.
+
+---
+
+## Architecture
+
+### Pull Request Audit Pipeline
+
+```mermaid
+flowchart LR
+    A["MCP Server (live stdio or snapshot JSON)"] --> B["pactox-transport (timeouts, bounded lines, redaction)"]
+    C["mcp.lock.json (baseline SHA-256)"] --> D["pactox-core (pure Rust, zero I/O)"]
+    B --> D
+    D --> E["diff + SemVer"]
+    D --> F["multi-LLM compat"]
+    D --> G["token budget + delta"]
+    D --> H["security + annotations"]
+    E & F & G & H --> I["Scorecard & Reports"]
+    I --> J["Terminal / Exit Codes"]
+    I --> K["GitHub Step Summary"]
+    I --> L["SARIF 2.1.0 Code Scanning"]
+```
+
+### Multi-Provider Compatibility Gate
+
+```mermaid
+flowchart TD
+    S["Tool inputSchema / outputSchema (recursive)"] --> M{"pactox compat"}
+    M --> C["Claude / Claude Code"]
+    M --> G["Google Gemini ($ref, additionalProperties)"]
+    M --> O["OpenAI standard & opt-in openai-strict"]
+    M --> U["Cursor & VS Code (name length/charset, required)"]
+    C & G & O & U --> R["Exit 0 (pass) or Exit 11 (compat failure)"]
+```
+
+### Workspace Layout
+
+```text
+pactox/
+├── Cargo.toml                  # Rust 2024 workspace, MSRV 1.95, strict lints
+├── action.yml                  # Composite GitHub Action (Marketplace-ready)
+├── deny.toml                   # Cargo Deny supply-chain policy
+├── crates/
+│   ├── pactox-core/            # Pure domain logic: model, diff, compat, tokens, security, score, report
+│   ├── pactox-transport/       # Live stdio MCP client, credential redaction, safe smoke filter
+│   └── pactox-cli/             # Thin clap binary (`pactox`) with .pactox.toml loader and CI exit codes
+├── docs/                       # Static landing page for GitHub Pages
+└── .github/workflows/          # ci.yml (3-OS), release.yml (5 targets + SLSA), pages.yml, bench.yml
+```
+
+---
+
+## Performance (Criterion Benchmarks)
+
+Measured locally with `cargo bench --bench core_benchmarks -- --warm-up-time 1 --measurement-time 1 --sample-size 15` on synthetic MCP catalogs (nested properties, enums, annotations, 10 resources, 5 prompts):
+
+| Operation | 50 tools | 200 tools |
+| :--- | ---: | ---: |
+| `canonicalize_and_digest` | 332.6 µs | 1.22 ms |
+| `diff_snapshots` | 41.0 µs | 191.2 µs |
+| `check_compatibility` | 95.2 µs | 456.2 µs |
+| `evaluate_budget` | 56.2 µs | 239.5 µs |
+| `scan_security` | 59.1 µs | 265.6 µs |
+| `full_offline_audit` (diff + compat + budget + security + scorecard + SARIF) | **396.5 µs** | **1.47 ms** |
+
+Runs continuously via [`.github/workflows/bench.yml`](./.github/workflows/bench.yml).
+
+---
+
+## Rule Catalog
+
+Every rule maps to a verifiable protocol requirement, provider validator restriction, or concrete security vector. Inspect any rule locally with `pactox explain <RULE_ID>`.
+
+| Rule ID | Category | Severity | What It Detects |
+| :--- | :--- | :--- | :--- |
+| `PX-BRK-001` | breaking | critical | Tool removed from `tools/list` |
+| `PX-BRK-002` | breaking | high | New required parameter added to `inputSchema` |
+| `PX-BRK-003` | breaking | high | Incompatible `inputSchema` or `outputSchema` change (nested properties, types, enums, constraints) |
+| `PX-BRK-004` | breaking | high | Resource, prompt, or behavioral `ToolAnnotations` breaking change |
+| `PX-CMP-001` | compatibility | high | Key listed in `required` missing from `properties` (recursive) |
+| `PX-CMP-002` | compatibility | high | `$ref` keyword unsupported by Gemini (recursive) |
+| `PX-CMP-003` | compatibility | high | `additionalProperties` conflict (Gemini rejects it; opt-in `openai-strict` requires `false`) |
+| `PX-CMP-004` | compatibility | high | Tool name outside `[a-zA-Z0-9_-]{1,64}` |
+| `PX-CMP-005` | compatibility | high | Duplicate tool, resource, or prompt identifier in snapshot |
+| `PX-TOK-001` | tokens | medium | Total catalog token cost exceeds `max_total` |
+| `PX-TOK-002` | tokens | medium | PR token delta exceeds `max_delta` |
+| `PX-TOK-003` | tokens | low | Single tool token footprint exceeds `warn_per_tool` |
+| `PX-SEC-001` | security | critical | Invisible Unicode (tags, variation selectors, zero-width, BiDi) on any surface |
+| `PX-SEC-002` | security | high | Raw ANSI escape byte (`0x1B`) in metadata or JSON schema strings |
+| `PX-SEC-003` | security | medium | Description text changed between snapshots (even with schema edits) |
+| `PX-ANN-001` | annotations | high | Mutating tool name marked `readOnlyHint: true` |
+| `PX-ANN-002` | annotations | low | Mutating tool name omits `ToolAnnotations` |
+
+---
+
+## CLI Reference and CI Exit Codes
+
+### Subcommands
+
+| Command | Purpose |
+| :--- | :--- |
+| `pactox init [--github-workflow] [--config <file>]` | Write `.pactox.toml` and optional `.github/workflows/pactox.yml` |
+| `pactox snapshot --stdio <cmd> \| --input <file> [--output <file>]` | Canonicalize snapshot JSON and print SHA-256 digest |
+| `pactox diff [--base <file>] --head <file> \| --head-stdio <cmd>` | Diff two contracts and infer SemVer bump |
+| `pactox compat --stdio <cmd> \| --input <file> [--providers <list>]` | Validate schemas against configured provider profiles |
+| `pactox check --stdio <cmd> \| --input <file> [--baseline <file>] [--baseline-mode] [--sarif-out <file>] [--markdown-out <file>]` | Full audit, scorecard, and formatted report |
+| `pactox smoke --stdio <cmd> \| --input <file>` | List tools eligible for read-only smoke execution |
+| `pactox explain <RULE_ID>` | Print rationale and remediation for a rule |
+
+All reporting commands support `--format terminal|markdown|json|sarif`. `pactox diff --format json` includes `semver_bump` and structured `changes` alongside `scorecard`, `tokens`, and `findings`. The composite GitHub Action runs on Linux, macOS, and Windows runners.
+
+### Exit Codes
+
+| Code | Meaning |
+| ---: | :--- |
+| `0` | Passed with zero blocking findings under configured policy |
+| `2` | Runtime, I/O, JSON, TOML, command, timeout, or configuration error |
+| `10` | Breaking contract changes detected |
+| `11` | Multi-provider compatibility defect detected |
+| `12` | Token budget ceiling or PR delta exceeded |
+| `13` | Security finding or `ToolAnnotations` violation meeting `fail_on` threshold |
+
+---
+
+## Security and Privacy
+
+- **100% offline by default:** Zero telemetry, zero external API calls, and zero hosted backend required.
+- **Strict Rust safety:** Workspace enforces `unsafe_code = "forbid"`, `unwrap_used = "deny"`, `expect_used = "deny"`, `dbg_macro = "deny"`, and `missing_docs = "warn"`.
+- **Bounded `stdio` framing:** Lines capped at 16 MiB, pagination capped at 100 pages, concurrent `stderr` drain, and `kill_on_drop(true)` subprocess cleanup.
+- **Credential redaction:** `pactox-transport::redact_argv` masks sensitive flag values, header values (`Authorization`, `X-API-Key`, `Cookie`, etc.), and URL authority credentials while preserving `@` in paths and queries.
+- **Safe smoke defaults:** Only tools explicitly marked `readOnlyHint: true` are selected by default.
+- **Report sanitization:** Markdown summaries neutralize standalone `@mentions`, HTML angle brackets, and table delimiters without invisible Unicode characters.
+
+---
+
+## Roadmap
+
+- **v0.1.0 (Current release):** Modular Rust 2024 workspace, live `stdio` MCP capture with pagination and timeouts, `pactox init --github-workflow` onboarding, `.pactox.toml` configuration loading, canonical `mcp.lock.json` hashing, recursive `diff` + SemVer (including JSON `semver_bump`/`changes`), multi-LLM compat matrix with opt-in `openai-strict`, token budgets with `warn_per_tool`, Unicode/ANSI/`ToolAnnotations` scanner across all surfaces, Terminal/Markdown/JSON/SARIF 2.1.0 with `driver.rules`, Criterion benchmarks (`bench.yml`), cross-OS GitHub Action (`action.yml` with ref pinning), multi-OS CI, release pipeline (5 targets + `SHA256SUMS` + SLSA provenance), and GitHub Pages.
+- **v0.2.0:** Streamable HTTP and SSE live capture, live read-only `smoke` execution, and GitHub Developer Program showcase.
+- **v0.3.0:** `crates.io` + `cargo binstall`, Homebrew tap, minimal GHCR image, sticky PR comments, and optional BYOK semantic collision crate (`pactox-ai`).
+- **v0.4.0:** Optional serverless GitHub App (Cloudflare Workers Rust/WASM) for 1-click installation if demand warrants it.
+
+---
+
+## Contributing
+
+Local verification suite:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo doc --workspace --no-deps
+```
+
+Pull requests should follow single-responsibility module boundaries (`pactox-core` pure, `pactox-transport` edge boundary, `pactox-cli` thin wrapper) and include targeted unit and integration tests.
+
+## License
+
+Dual-licensed under either of:
+
+- **MIT License** ([LICENSE-MIT](./LICENSE-MIT))
+- **Apache License, Version 2.0** ([LICENSE-APACHE](./LICENSE-APACHE))
+
+at your option.
