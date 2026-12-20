@@ -1,0 +1,52 @@
+language: "en-US"
+early_access: false
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+
+  path_instructions:
+    - path: "crates/pactox-core/**"
+      instructions: |
+        Enforce pure domain boundaries and public API stability:
+        - Zero filesystem I/O, zero network, zero `tokio`, and zero `clap` dependencies.
+        - Keep `#[non_exhaustive]` on public enums and preserve Rust 2024 MSRV 1.95 compatibility.
+        - Keep recursive `inputSchema` and `outputSchema` checks depth-bounded (64).
+        - Ensure Markdown sanitization never uses invisible Unicode (e.g. `\u{200b}`), escapes HTML/pipes, and keeps SARIF 2.1.0 `driver.rules` populated.
+        - Zero narrative inline `//` or `/* */` comments; use `///` and `//!` doc comments only.
+    - path: "crates/pactox-transport/**"
+      instructions: |
+        Enforce safe subprocess lifecycle and credential redaction:
+        - Keep bounded `stdio` line reading (16 MiB), pagination limits, concurrent `stderr` draining, and `kill_on_drop(true)`.
+        - Ensure `redact_argv` masks secret flags, sensitive headers, and URL authority credentials without corrupting `@` in paths or queries.
+        - Preserve `readOnlyHint: true` as the strict default in `select_safe_smoke_tools`.
+        - No `unsafe`, no `.unwrap()` or `.expect()` in production paths, and zero narrative inline `//` comments.
+    - path: "crates/pactox-cli/**"
+      instructions: |
+        Enforce deterministic CLI contracts:
+        - Keep `.pactox.toml` parsing strict with `deny_unknown_fields` and UTF-8 BOM handling.
+        - Preserve granular exit codes (`0`, `2`, `10`, `11`, `12`, `13`) and `ExitPolicy` severity thresholds.
+        - Keep `baseline_mode` filtering on `(rule_id, target, message)` without mutating the lookup set.
+        - Keep `--sarif-out` and `--markdown-out` single-pass while preserving the exit code.
+    - path: "action.yml"
+      instructions: |
+        Enforce composite Action security and cross-OS reliability:
+        - Pass all `${{ inputs.* }}` via `env:` blocks to prevent shell injection.
+        - Resolve `version: auto` from `GITHUB_ACTION_REF` when pinned to a `v*` tag.
+        - Keep SHA-256 verification compatible with Linux, macOS, and Windows runners and install into `${RUNNER_TEMP}`.
+    - path: ".github/workflows/**"
+      instructions: |
+        Keep minimal `permissions:`, `--locked` Cargo builds, cross-OS checks (Linux, macOS, Windows),
+        and never interpolate untrusted PR metadata directly inside shell scripts.
+
+chat:
+  auto_reply: true
