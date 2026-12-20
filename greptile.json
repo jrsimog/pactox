@@ -1,0 +1,8 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "style"],
+  "triggerOnUpdates": true,
+  "includeSummary": true,
+  "ignorePatterns": "Cargo.lock\ntarget/**\ndocs/assets/**\n",
+  "instructions": "Review strictly for Rust 2024 (MSRV 1.95) safety, modularity, and contract invariants: `unsafe_code` is forbidden and `unwrap_used` / `expect_used` / `dbg_macro` / `todo` / `unimplemented` are denied in Cargo.toml. Zero narrative inline `//` or `/* */` comments are allowed inside `crates/` (use `///`, `//!`, `// FIXME:`, or `// SAFETY:` only). Keep `pactox-core` 100% pure (zero I/O, zero `tokio`, zero `clap`). Enforce bounded `stdio` line reading (16 MiB), concurrent `stderr` drain, `kill_on_drop(true)`, and URL authority/header credential redaction in `pactox-transport`. Keep `RULE_CATALOG` in exact parity with `README.md`, keep `baseline_mode` filtering on `(rule_id, target, message)`, and verify cross-platform cleanliness across Linux, macOS, and Windows."
+}
