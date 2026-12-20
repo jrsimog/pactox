@@ -1,0 +1,5 @@
+/target
+/dist
+*.profraw
+.env
+.DS_Store

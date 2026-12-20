@@ -1,0 +1,29 @@
+[package]
+name = "pactox-core"
+description = "Pure, offline-first contract diff, multi-LLM schema compatibility, token budget, and security core for MCP servers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "core_benchmarks"
+harness = false
+
+[lints]
+workspace = true

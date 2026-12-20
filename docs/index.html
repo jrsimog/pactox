@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>pactox - Prove your MCP contract before you ship</title>
+  <meta name="description" content="All-in-one Rust auditor for Model Context Protocol (MCP) contracts, multi-LLM JSON Schema compatibility, token budgets, and surface security.">
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --surface: #121826;
+      --border: #232d45;
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --ok: #34d399;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    main { max-width: 960px; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
+    header { text-align: center; padding: 2rem 0 3rem; }
+    .pill {
+      display: inline-block;
+      padding: 0.25rem 0.8rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.85rem;
+      font-weight: 600;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    h1 { font-size: clamp(2.4rem, 5vw, 3.6rem); margin: 1rem 0 0.75rem; letter-spacing: -0.03em; }
+    .subtitle { max-width: 680px; margin: 0 auto 1.75rem; color: var(--muted); font-size: 1.12rem; }
+    .actions { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      padding: 0.65rem 1.25rem;
+      border-radius: 0.5rem;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--surface);
+    }
+    .btn.primary { background: var(--accent); color: #04101d; border-color: transparent; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1rem;
+      margin: 2.5rem 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.25rem;
+    }
+    .card h2 { margin: 0 0 0.4rem; font-size: 1.05rem; color: var(--accent); }
+    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    pre {
+      background: #070a12;
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.15rem 1.25rem;
+      overflow-x: auto;
+      font-size: 0.88rem;
+      line-height: 1.5;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    section { margin-top: 3rem; }
+    footer {
+      margin-top: 4rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="pill">Rust 2024 · Offline-First · Zero Server Cost</span>
+      <h1>pactox</h1>
+      <p class="subtitle">
+        The <code>oasdiff</code> + <code>buf</code> for Model Context Protocol (MCP) servers.
+        One static Rust binary for contract diffs, multi-LLM JSON Schema compatibility,
+        token budgets, surface security, and SARIF 2.1.0 CI gates.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/jrsimog/pactox">View on GitHub</a>
+        <a class="btn" href="#quickstart">Quick Start</a>
+        <a class="btn" href="#rules">Rule Catalog</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <article class="card">
+        <h2>Contract Diff &amp; SemVer</h2>
+        <p>Canonical <code>mcp.lock.json</code> snapshots with SHA-256 digests, inputSchema/outputSchema breaking checks, and automatic SemVer bump advice.</p>
+      </article>
+      <article class="card">
+        <h2>Multi-LLM Compatibility</h2>
+        <p>Catch schemas accepted locally that break in Claude, Gemini, OpenAI strict mode, Cursor, or VS Code before merge.</p>
+      </article>
+      <article class="card">
+        <h2>Token Budget &amp; Deltas</h2>
+        <p>Measure estimated tokens per tool and per PR delta so context bloat never sneaks into every LLM turn.</p>
+      </article>
+      <article class="card">
+        <h2>Anti-Rug-Pull Security</h2>
+        <p>Detect invisible Unicode tags, variation selectors, BiDi controls, raw ANSI escapes, silent description drift, and contradictory ToolAnnotations.</p>
+      </article>
+    </div>
+
+    <section id="quickstart">
+      <h2>30-Second Setup</h2>
+      <pre><code>pactox check --stdio "./target/release/my-mcp-server mcp"
+pactox init --github-workflow
+pactox snapshot --stdio "./target/release/my-mcp-server mcp"</code></pre>
+      <pre><code>name: MCP Contract Audit
+on: [pull_request]
+jobs:
+  pactox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jrsimog/pactox@v0.1.0
+        with:
+          stdio: './target/release/my-mcp-server mcp'</code></pre>
+      <pre><code><span class="ok">pactox report - demo-mcp | Score: 100/100 (Grade A) | Tokens/turn: ~389</span>
+Token delta vs baseline: <span class="warn">+18</span>
+No findings detected.
+Capture timing: initialize 14ms, tools/list 3ms</code></pre>
+    </section>
+
+    <section id="customize">
+      <h2>Customize for Your Repo</h2>
+      <p style="color: var(--muted);">Zero config works out of the box and auto-diffs against <code>mcp.lock.json</code>. Tailor controls anytime with <code>.pactox.toml</code> or Action inputs like <code>providers</code>, <code>fail-on</code>, <code>max-tokens</code>, <code>max-delta</code>, and <code>baseline-mode</code>.</p>
+    </section>
+
+    <section id="rules">
+      <h2>Rule Families</h2>
+      <div class="grid">
+        <article class="card"><h2>PX-BRK</h2><p>Removed tools, new required inputs, incompatible schema updates.</p></article>
+        <article class="card"><h2>PX-CMP</h2><p>Dangling required keys, Gemini <code>$ref</code>/<code>additionalProperties</code>, tool name limits.</p></article>
+        <article class="card"><h2>PX-TOK</h2><p>Catalog token ceilings and per-PR context delta gates.</p></article>
+        <article class="card"><h2>PX-SEC / PX-ANN</h2><p>Unicode smuggling, raw ANSI, description drift, and ToolAnnotations contradictions.</p></article>
+      </div>
+    </section>
+
+    <footer>
+      Dual-licensed under MIT OR Apache-2.0 ·
+      <a href="https://github.com/jrsimog/pactox">GitHub</a> ·
+      <a href="https://docs.rs/pactox">docs.rs</a>
+    </footer>
+  </main>
+</body>
+</html>

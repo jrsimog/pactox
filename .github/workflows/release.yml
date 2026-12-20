@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            ext: tar.gz
+            bin: pactox
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+            bin: pactox
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            ext: tar.gz
+            bin: pactox
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            ext: tar.gz
+            bin: pactox
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: zip
+            bin: pactox.exe
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }} -p pactox
+
+      - name: Package Unix archive
+        if: matrix.ext == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="pactox-${{ matrix.target }}.tar.gz"
+          STAGE="stage-${{ matrix.target }}"
+          mkdir -p "${STAGE}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "${STAGE}/${{ matrix.bin }}"
+          cp LICENSE-MIT LICENSE-APACHE README.md "${STAGE}/"
+          tar -czf "${ARCHIVE}" -C "${STAGE}" .
+          rm -rf "${STAGE}"
+
+      - name: Package Windows archive
+        if: matrix.ext == 'zip'
+        shell: pwsh
+        run: |
+          $archive = "pactox-${{ matrix.target }}.zip"
+          $stage = "stage-${{ matrix.target }}"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$stage/${{ matrix.bin }}"
+          Copy-Item "LICENSE-MIT", "LICENSE-APACHE", "README.md" $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath $archive -Force
+          Remove-Item $stage -Recurse -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pactox-${{ matrix.target }}
+          path: pactox-${{ matrix.target }}.${{ matrix.ext }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum pactox-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*'
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

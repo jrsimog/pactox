@@ -1,0 +1,32 @@
+//! Pure, deterministic analysis core for `pactox`.
+//!
+//! This crate performs zero filesystem I/O, zero network requests, and requires no
+//! async runtime. It powers contract snapshots, structural diffing with SemVer
+//! inference, multi-LLM JSON Schema compatibility checks, token budget evaluation,
+//! surface security scanning, scoring, and SARIF/Markdown/terminal rendering.
+
+pub mod compat;
+pub mod diff;
+pub mod error;
+pub mod model;
+pub mod report;
+pub mod rules;
+pub mod score;
+pub mod security;
+pub mod tokens;
+
+pub use compat::{Provider, check_compatibility};
+pub use diff::{
+    ChangeKind, ContractChange, DiffOptions, DiffReport, SemVerBump, diff_snapshots,
+    diff_snapshots_with_options,
+};
+pub use error::CoreError;
+pub use model::{
+    ContractSnapshot, PromptContract, ResourceContract, ServerIdentity, ToolAnnotations,
+    ToolContract,
+};
+pub use report::{render_diff_json, render_json, render_markdown, render_sarif, render_terminal};
+pub use rules::{Finding, RULE_CATALOG, RuleCategory, RuleId, RuleSpec, Severity, find_rule};
+pub use score::{Grade, Scorecard, compute_scorecard};
+pub use security::{SecurityOptions, scan_security, scan_security_with_options};
+pub use tokens::{TokenBudget, TokenReport, ToolTokenCount, estimate_tokens, evaluate_budget};

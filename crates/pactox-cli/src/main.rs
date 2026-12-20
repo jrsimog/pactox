@@ -1,0 +1,689 @@
+//! Command-line interface for `pactox`.
+
+mod config;
+mod exit_codes;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand, ValueEnum};
+use pactox_core::{
+    ContractSnapshot, DiffOptions, Finding, Provider, SecurityOptions, Severity, TokenBudget,
+    check_compatibility, compute_scorecard, diff_snapshots_with_options, evaluate_budget,
+    find_rule, render_diff_json, render_json, render_markdown, render_sarif, render_terminal,
+    scan_security_with_options,
+};
+use pactox_transport::{
+    CaptureTiming, capture_stdio_snapshot, parse_stdio_command, select_safe_smoke_tools,
+};
+
+use crate::config::load_config;
+use crate::exit_codes::ExitPolicy;
+
+const DEFAULT_TIMEOUT_SECS: u64 = 15;
+
+const STARTER_WORKFLOW: &str = r#"name: MCP Contract Audit
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  pactox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Run pactox
+        uses: jrsimog/pactox@v0.1.0
+        with:
+          stdio: './target/release/my-mcp-server mcp'
+          sarif-output: pactox.sarif
+
+      - name: Upload SARIF to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: pactox.sarif
+"#;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "pactox",
+    version,
+    about = "All-in-one contract, multi-LLM compatibility, token budget, and security auditor for MCP servers"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Initialize a starter `.pactox.toml` configuration and optional GitHub Action workflow.
+    Init {
+        /// Output path for the configuration file.
+        #[arg(long, default_value = ".pactox.toml")]
+        config: PathBuf,
+        /// Also generate a ready-to-use `.github/workflows/pactox.yml` starter workflow.
+        #[arg(long)]
+        github_workflow: bool,
+        /// Destination path for the generated GitHub Action workflow.
+        #[arg(long, default_value = ".github/workflows/pactox.yml")]
+        workflow_path: PathBuf,
+    },
+    /// Capture an MCP server contract snapshot into a lockfile from JSON or live `stdio`.
+    Snapshot {
+        /// Path to an existing JSON snapshot to canonicalize.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Command string to launch a live MCP server over `stdio`.
+        #[arg(long)]
+        stdio: Option<String>,
+        /// Per-request timeout in seconds for live `stdio` capture.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Destination lockfile path (defaults to `lockfile` from `.pactox.toml`).
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Optional path to a `.pactox.toml` configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Compare a base and head contract snapshot and infer the SemVer bump.
+    Diff {
+        /// Base contract snapshot path (defaults to `lockfile` from `.pactox.toml`).
+        #[arg(long)]
+        base: Option<PathBuf>,
+        /// Head contract snapshot path.
+        #[arg(long)]
+        head: Option<PathBuf>,
+        /// Command string to capture the head contract live over `stdio`.
+        #[arg(long)]
+        head_stdio: Option<String>,
+        /// Per-request timeout in seconds for live `stdio` capture.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Optional path to a `.pactox.toml` configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Minimum severity for security findings to fail CI.
+        #[arg(long)]
+        fail_on: Option<Severity>,
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
+        format: OutputFormat,
+    },
+    /// Validate tool schemas against configured client compatibility profiles.
+    Compat {
+        /// Contract snapshot JSON file.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Command string to capture the contract live over `stdio`.
+        #[arg(long)]
+        stdio: Option<String>,
+        /// Per-request timeout in seconds for live `stdio` capture.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Comma-separated compatibility profiles (e.g. `claude,gemini,openai-strict`).
+        #[arg(long, value_delimiter = ',')]
+        providers: Option<Vec<Provider>>,
+        /// Fail CI on compatibility warnings below `high`.
+        #[arg(long)]
+        fail_on_warning: bool,
+        /// Optional path to a `.pactox.toml` configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
+        format: OutputFormat,
+    },
+    /// Run the full all-in-one audit: diff, compat, token budget, security, and scorecard.
+    Check {
+        /// Head contract snapshot JSON file.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Command string to capture the head contract live over `stdio`.
+        #[arg(long)]
+        stdio: Option<String>,
+        /// Per-request timeout in seconds for live `stdio` capture.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Optional baseline contract snapshot JSON file for diff and delta checks.
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+        /// Optional path to a `.pactox.toml` configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Comma-separated compatibility profiles overriding `.pactox.toml`.
+        #[arg(long, value_delimiter = ',')]
+        providers: Option<Vec<Provider>>,
+        /// Maximum allowed total catalog tokens overriding `.pactox.toml`.
+        #[arg(long)]
+        max_tokens: Option<usize>,
+        /// Maximum allowed token delta against baseline overriding `.pactox.toml`.
+        #[arg(long)]
+        max_delta: Option<isize>,
+        /// Minimum severity for security and annotation findings to fail CI.
+        #[arg(long)]
+        fail_on: Option<Severity>,
+        /// Suppress compatibility and security findings already present in baseline.
+        #[arg(long)]
+        baseline_mode: bool,
+        /// Optional path to additionally write a SARIF 2.1.0 report in the same pass.
+        #[arg(long)]
+        sarif_out: Option<PathBuf>,
+        /// Optional path to additionally write a Markdown summary in the same pass.
+        #[arg(long)]
+        markdown_out: Option<PathBuf>,
+        /// Output format written to stdout.
+        #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
+        format: OutputFormat,
+    },
+    /// List tools eligible for safe read-only smoke testing.
+    Smoke {
+        /// Contract snapshot JSON file.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Command string to capture the contract live over `stdio`.
+        #[arg(long)]
+        stdio: Option<String>,
+        /// Per-request timeout in seconds for live `stdio` capture.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Optional path to a `.pactox.toml` configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Explain a built-in rule ID, rationale, and remediation guidance.
+    Explain {
+        /// Rule code such as `PX-CMP-001`.
+        rule_id: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum OutputFormat {
+    Terminal,
+    Markdown,
+    Json,
+    Sarif,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => {
+            let byte = u8::try_from(code).unwrap_or(2);
+            ExitCode::from(byte)
+        }
+        Err(err) => {
+            eprintln!("pactox error: {err:#}");
+            ExitCode::from(exit_codes::EXIT_RUNTIME as u8)
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<i32> {
+    match cli.command {
+        Commands::Init {
+            config,
+            github_workflow,
+            workflow_path,
+        } => handle_init(&config, github_workflow, &workflow_path),
+        Commands::Snapshot {
+            input,
+            stdio,
+            timeout,
+            output,
+            config,
+        } => {
+            let cfg = load_config(config.as_deref())?;
+            let target_output = output.unwrap_or_else(|| PathBuf::from(&cfg.lockfile));
+            let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
+            let (raw_snap, timing) =
+                resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            let snap = raw_snap.canonicalized();
+            let digest = snap.compute_digest()?;
+            let encoded = serde_json::to_string_pretty(&snap)?;
+            write_report_file(&target_output, &encoded)?;
+            println!(
+                "Wrote canonical snapshot to {} (sha256: {digest})",
+                target_output.display()
+            );
+            if let Some(t) = timing {
+                println!(
+                    "Capture timing: initialize {}ms, tools/list {}ms",
+                    t.initialize_ms, t.tools_list_ms
+                );
+            }
+            Ok(exit_codes::EXIT_OK)
+        }
+        Commands::Diff {
+            base,
+            head,
+            head_stdio,
+            timeout,
+            config,
+            fail_on,
+            format,
+        } => {
+            let cfg = load_config(config.as_deref())?;
+            let base_path = base.unwrap_or_else(|| PathBuf::from(&cfg.lockfile));
+            let base_snap = load_snapshot(&base_path)?;
+            let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
+            let (head_snap, timing) =
+                resolve_snapshot(head.as_deref(), head_stdio.as_deref(), timeout_secs)?;
+            let diff_opts = DiffOptions {
+                detect_description_drift: cfg.diff.detect_description_drift,
+            };
+            let diff = diff_snapshots_with_options(&base_snap, &head_snap, &diff_opts);
+            let budget = TokenBudget {
+                max_total: cfg.tokens.max_total,
+                max_delta: cfg.tokens.max_delta,
+                warn_per_tool: cfg.tokens.warn_per_tool,
+            };
+            let tokens = evaluate_budget(&head_snap, Some(&base_snap), &budget);
+            let scorecard = compute_scorecard(&diff.findings);
+            let artifact_uri = match head.as_deref() {
+                Some(path) => normalize_sarif_uri(path),
+                None => cfg.lockfile.clone(),
+            };
+            let rendered = match format {
+                OutputFormat::Json => render_diff_json(&diff, scorecard, &tokens)?,
+                _ => render_output(
+                    format,
+                    &head_snap.server.name,
+                    scorecard,
+                    &tokens,
+                    &diff.findings,
+                    &artifact_uri,
+                )?,
+            };
+            print!("{rendered}");
+            if matches!(format, OutputFormat::Terminal) {
+                if let Some(t) = timing {
+                    println!(
+                        "Capture timing: initialize {}ms, tools/list {}ms",
+                        t.initialize_ms, t.tools_list_ms
+                    );
+                }
+                println!("Recommended SemVer bump: {}", diff.semver_bump);
+            }
+            let policy = ExitPolicy {
+                fail_on_breaking: cfg.diff.fail_on_breaking,
+                compat_fail_on_warning: cfg.compat.fail_on_warning,
+                security_fail_on: fail_on.unwrap_or(cfg.security.fail_on),
+            };
+            Ok(exit_codes::exit_code_for_findings(&diff.findings, &policy))
+        }
+        Commands::Compat {
+            input,
+            stdio,
+            timeout,
+            providers,
+            fail_on_warning,
+            config,
+            format,
+        } => {
+            let cfg = load_config(config.as_deref())?;
+            let active_providers = providers.unwrap_or(cfg.compat.providers);
+            let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
+            let (snap, timing) =
+                resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            let findings = check_compatibility(&snap, &active_providers);
+            let budget = TokenBudget {
+                max_total: cfg.tokens.max_total,
+                max_delta: cfg.tokens.max_delta,
+                warn_per_tool: cfg.tokens.warn_per_tool,
+            };
+            let tokens = evaluate_budget(&snap, None, &budget);
+            let scorecard = compute_scorecard(&findings);
+            let artifact_uri = match input.as_deref() {
+                Some(path) => normalize_sarif_uri(path),
+                None => cfg.lockfile.clone(),
+            };
+            let rendered = render_output(
+                format,
+                &snap.server.name,
+                scorecard,
+                &tokens,
+                &findings,
+                &artifact_uri,
+            )?;
+            print!("{rendered}");
+            if matches!(format, OutputFormat::Terminal)
+                && let Some(t) = timing
+            {
+                println!(
+                    "Capture timing: initialize {}ms, tools/list {}ms",
+                    t.initialize_ms, t.tools_list_ms
+                );
+            }
+            let policy = ExitPolicy {
+                fail_on_breaking: cfg.diff.fail_on_breaking,
+                compat_fail_on_warning: fail_on_warning || cfg.compat.fail_on_warning,
+                security_fail_on: cfg.security.fail_on,
+            };
+            Ok(exit_codes::exit_code_for_findings(&findings, &policy))
+        }
+        Commands::Check {
+            input,
+            stdio,
+            timeout,
+            baseline,
+            config,
+            providers,
+            max_tokens,
+            max_delta,
+            fail_on,
+            baseline_mode,
+            sarif_out,
+            markdown_out,
+            format,
+        } => {
+            let cfg = load_config(config.as_deref())?;
+            let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
+            let (head, timing) =
+                resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            let base = match baseline {
+                Some(path) => Some(load_snapshot(&path)?),
+                None => None,
+            };
+
+            let active_providers = providers.unwrap_or(cfg.compat.providers);
+            let sec_opts = SecurityOptions {
+                unicode_scan: cfg.security.unicode_scan,
+                ansi_scan: cfg.security.ansi_scan,
+                annotation_audit: cfg.security.annotation_audit,
+            };
+            let diff_opts = DiffOptions {
+                detect_description_drift: cfg.diff.detect_description_drift,
+            };
+            let budget = TokenBudget {
+                max_total: max_tokens.unwrap_or(cfg.tokens.max_total),
+                max_delta: max_delta.unwrap_or(cfg.tokens.max_delta),
+                warn_per_tool: cfg.tokens.warn_per_tool,
+            };
+            let use_baseline_mode = baseline_mode || cfg.diff.baseline_mode;
+
+            let mut findings = Vec::new();
+            if let Some(base_snap) = &base {
+                let diff = diff_snapshots_with_options(base_snap, &head, &diff_opts);
+                findings.extend(diff.findings);
+            }
+
+            let mut static_findings = check_compatibility(&head, &active_providers);
+            static_findings.extend(scan_security_with_options(&head, &sec_opts));
+
+            if use_baseline_mode && let Some(base_snap) = &base {
+                let existing: BTreeSet<(String, String, String)> =
+                    check_compatibility(base_snap, &active_providers)
+                        .into_iter()
+                        .chain(scan_security_with_options(base_snap, &sec_opts))
+                        .map(|f| (f.rule_id.0, f.target, f.message))
+                        .collect();
+                static_findings.retain(|f| {
+                    !existing.contains(&(f.rule_id.0.clone(), f.target.clone(), f.message.clone()))
+                });
+            }
+
+            findings.extend(static_findings);
+            let tokens = evaluate_budget(&head, base.as_ref(), &budget);
+            findings.extend(tokens.findings.clone());
+
+            let scorecard = compute_scorecard(&findings);
+            let artifact_uri = match input.as_deref() {
+                Some(path) => normalize_sarif_uri(path),
+                None => cfg.lockfile.clone(),
+            };
+
+            if let Some(sarif_path) = sarif_out {
+                let sarif_payload = render_sarif(&findings, &artifact_uri)?;
+                write_report_file(&sarif_path, &sarif_payload)?;
+            }
+            if let Some(md_path) = markdown_out {
+                let md_payload = render_markdown(&head.server.name, scorecard, &tokens, &findings);
+                write_report_file(&md_path, &md_payload)?;
+            }
+
+            let rendered = render_output(
+                format,
+                &head.server.name,
+                scorecard,
+                &tokens,
+                &findings,
+                &artifact_uri,
+            )?;
+            print!("{rendered}");
+            if matches!(format, OutputFormat::Terminal)
+                && let Some(t) = timing
+            {
+                println!(
+                    "Capture timing: initialize {}ms, tools/list {}ms",
+                    t.initialize_ms, t.tools_list_ms
+                );
+            }
+
+            let policy = ExitPolicy {
+                fail_on_breaking: cfg.diff.fail_on_breaking,
+                compat_fail_on_warning: cfg.compat.fail_on_warning,
+                security_fail_on: fail_on.unwrap_or(cfg.security.fail_on),
+            };
+            Ok(exit_codes::exit_code_for_findings(&findings, &policy))
+        }
+        Commands::Smoke {
+            input,
+            stdio,
+            timeout,
+            config,
+        } => {
+            let cfg = load_config(config.as_deref())?;
+            let timeout_secs = timeout.unwrap_or(cfg.smoke.timeout_seconds);
+            let (snap, _) = resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            let selected: Vec<&str> = if cfg.smoke.read_only_only {
+                select_safe_smoke_tools(&snap)
+                    .into_iter()
+                    .map(|t| t.name.as_str())
+                    .collect()
+            } else {
+                snap.tools.iter().map(|t| t.name.as_str()).collect()
+            };
+            println!(
+                "Safe read-only tools selected for smoke testing: {}",
+                selected.len()
+            );
+            for name in selected {
+                println!("  - {name}");
+            }
+            Ok(exit_codes::EXIT_OK)
+        }
+        Commands::Explain { rule_id } => {
+            let Some(spec) = find_rule(&rule_id) else {
+                bail!("unknown rule ID `{rule_id}`");
+            };
+            println!("{} ({}, {})", spec.id, spec.category, spec.severity);
+            println!("Title:       {}", spec.title);
+            println!("Rationale:   {}", spec.rationale);
+            println!("Remediation: {}", spec.remediation);
+            Ok(exit_codes::EXIT_OK)
+        }
+    }
+}
+
+fn handle_init(config: &Path, github_workflow: bool, workflow_path: &Path) -> Result<i32> {
+    if !github_workflow {
+        if config.exists() {
+            bail!("configuration file already exists: {}", config.display());
+        }
+        let template = include_str!("../../../.pactox.example.toml");
+        write_report_file(config, template)?;
+        println!("Initialized {}", config.display());
+        println!();
+        println!("Next steps:");
+        println!("  1. Save baseline:  pactox snapshot --stdio \"<your-mcp-cmd>\"");
+        println!(
+            "  2. Audit locally:  pactox check --stdio \"<your-mcp-cmd>\" --baseline mcp.lock.json"
+        );
+        println!("  3. Add CI check:   pactox init --github-workflow");
+        return Ok(exit_codes::EXIT_OK);
+    }
+
+    let mut wrote_any = false;
+    if !config.exists() {
+        let template = include_str!("../../../.pactox.example.toml");
+        write_report_file(config, template)?;
+        println!("Initialized {}", config.display());
+        wrote_any = true;
+    } else {
+        println!("Kept existing {}", config.display());
+    }
+
+    if !workflow_path.exists() {
+        write_report_file(workflow_path, STARTER_WORKFLOW)?;
+        println!("Initialized {}", workflow_path.display());
+        wrote_any = true;
+    } else {
+        println!("Kept existing {}", workflow_path.display());
+    }
+
+    if !wrote_any {
+        bail!(
+            "both {} and {} already exist",
+            config.display(),
+            workflow_path.display()
+        );
+    }
+
+    println!();
+    println!("Next steps:");
+    println!(
+        "  1. Update `stdio:` in {} with your MCP server command",
+        workflow_path.display()
+    );
+    println!("  2. Save baseline:  pactox snapshot --stdio \"<your-mcp-cmd>\"");
+    println!(
+        "  3. Customize rules, providers, or token limits anytime in {}",
+        config.display()
+    );
+    Ok(exit_codes::EXIT_OK)
+}
+
+fn resolve_snapshot(
+    input: Option<&Path>,
+    stdio: Option<&str>,
+    timeout_secs: u64,
+) -> Result<(ContractSnapshot, Option<CaptureTiming>)> {
+    match (input, stdio) {
+        (Some(path), None) => Ok((load_snapshot(path)?, None)),
+        (None, Some(raw_cmd)) => {
+            let cfg = parse_stdio_command(raw_cmd, Duration::from_secs(timeout_secs))?;
+            let outcome = capture_stdio_snapshot(&cfg)?;
+            Ok((outcome.snapshot, Some(outcome.timing)))
+        }
+        (Some(_), Some(_)) => bail!("pass either --input or --stdio, not both"),
+        (None, None) => bail!("missing contract source: pass --input <file> or --stdio <command>"),
+    }
+}
+
+fn load_snapshot(path: &Path) -> Result<ContractSnapshot> {
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let snap: ContractSnapshot = serde_json::from_str(trimmed)
+        .with_context(|| format!("invalid JSON snapshot in {}", path.display()))?;
+    Ok(snap)
+}
+
+fn write_report_file(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create directory {}", parent.display()))?;
+    }
+    fs::write(path, content).with_context(|| format!("failed to write {}", path.display()))
+}
+
+fn normalize_sarif_uri(path: &Path) -> String {
+    let candidate = if path.is_absolute() {
+        std::env::current_dir()
+            .ok()
+            .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
+            .unwrap_or_else(|| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    let raw = candidate.to_string_lossy().replace('\\', "/");
+    let stripped = raw.trim_start_matches("./");
+    if stripped.is_empty() {
+        "mcp.lock.json".to_string()
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn render_output(
+    format: OutputFormat,
+    server_name: &str,
+    scorecard: pactox_core::Scorecard,
+    tokens: &pactox_core::TokenReport,
+    findings: &[Finding],
+    artifact_uri: &str,
+) -> Result<String> {
+    match format {
+        OutputFormat::Terminal => Ok(render_terminal(server_name, scorecard, tokens, findings)),
+        OutputFormat::Markdown => Ok(render_markdown(server_name, scorecard, tokens, findings)),
+        OutputFormat::Json => Ok(render_json(scorecard, tokens, findings)?),
+        OutputFormat::Sarif => Ok(render_sarif(findings, artifact_uri)?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_explain_command() {
+        let parsed = Cli::try_parse_from(["pactox", "explain", "PX-CMP-001"]).unwrap();
+        assert!(matches!(parsed.command, Commands::Explain { .. }));
+    }
+
+    #[test]
+    fn exit_policy_respects_security_threshold_and_precedence() {
+        let low_ann = find_rule("PX-ANN-002").unwrap();
+        let findings = vec![Finding::from_spec(low_ann, "tool:send_mail", "missing")];
+        assert_eq!(
+            exit_codes::exit_code_for_findings(&findings, &ExitPolicy::default()),
+            exit_codes::EXIT_OK
+        );
+        assert_eq!(
+            exit_codes::exit_code_for_findings(
+                &findings,
+                &ExitPolicy {
+                    security_fail_on: Severity::Low,
+                    ..ExitPolicy::default()
+                }
+            ),
+            exit_codes::EXIT_SECURITY
+        );
+
+        let sec = find_rule("PX-SEC-001").unwrap();
+        let brk = find_rule("PX-BRK-001").unwrap();
+        let mixed = vec![
+            Finding::from_spec(brk, "tool:a", "removed"),
+            Finding::from_spec(sec, "tool:b", "unicode"),
+        ];
+        assert_eq!(
+            exit_codes::exit_code_for_findings(&mixed, &ExitPolicy::default()),
+            exit_codes::EXIT_SECURITY
+        );
+    }
+}

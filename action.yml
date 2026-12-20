@@ -1,0 +1,212 @@
+name: 'Pactox'
+description: 'All-in-one Rust auditor for MCP contracts, multi-LLM schema compatibility, token budgets, and surface security.'
+author: 'jrsimog'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  version:
+    description: 'Pactox release tag to install (defaults to matching the pinned action ref, or latest).'
+    required: false
+    default: 'auto'
+  stdio:
+    description: 'Command string to launch your MCP server live over stdio (recommended zero-config mode).'
+    required: false
+    default: ''
+  input:
+    description: 'Path to an existing head MCP contract snapshot JSON (alternative to stdio).'
+    required: false
+    default: ''
+  baseline:
+    description: 'Optional baseline snapshot path (for example mcp.lock.json).'
+    required: false
+    default: ''
+  auto-baseline:
+    description: 'Automatically diff against mcp.lock.json when present and baseline is not set.'
+    required: false
+    default: 'true'
+  baseline-mode:
+    description: 'Suppress compatibility and security findings already present in the baseline.'
+    required: false
+    default: ''
+  timeout:
+    description: 'Optional per-request timeout in seconds for live stdio capture.'
+    required: false
+    default: ''
+  config:
+    description: 'Optional path to a .pactox.toml configuration file.'
+    required: false
+    default: ''
+  providers:
+    description: 'Optional comma-separated compatibility profiles (for example claude,gemini,openai-strict).'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Optional minimum severity for security and annotation findings (info, low, medium, high, critical).'
+    required: false
+    default: ''
+  max-tokens:
+    description: 'Optional maximum total catalog tokens overriding .pactox.toml.'
+    required: false
+    default: ''
+  max-delta:
+    description: 'Optional maximum token delta allowed versus baseline overriding .pactox.toml.'
+    required: false
+    default: ''
+  sarif-output:
+    description: 'Optional file path to write SARIF 2.1.0 results for GitHub Code Scanning.'
+    required: false
+    default: 'pactox.sarif'
+
+outputs:
+  sarif-file:
+    description: 'Path to the generated SARIF 2.1.0 report.'
+    value: ${{ inputs.sarif-output }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install pactox binary
+      shell: bash
+      env:
+        PACTOX_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        EXT="tar.gz"
+        BIN="pactox"
+        case "${OS}-${ARCH}" in
+          Linux-x86_64)  TARGET="x86_64-unknown-linux-gnu" ;;
+          Linux-aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+          Darwin-arm64)  TARGET="aarch64-apple-darwin" ;;
+          Darwin-x86_64) TARGET="x86_64-apple-darwin" ;;
+          MINGW*-x86_64|MSYS*-x86_64|CYGWIN*-x86_64)
+            TARGET="x86_64-pc-windows-msvc"
+            EXT="zip"
+            BIN="pactox.exe"
+            ;;
+          *) echo "Unsupported runner platform: ${OS}-${ARCH}" >&2; exit 2 ;;
+        esac
+        if [ "${PACTOX_VERSION}" = "auto" ]; then
+          case "${ACTION_REF:-}" in
+            v*) RESOLVED_VERSION="${ACTION_REF}" ;;
+            *)  RESOLVED_VERSION="latest" ;;
+          esac
+        else
+          RESOLVED_VERSION="${PACTOX_VERSION}"
+        fi
+        if [ "${RESOLVED_VERSION}" = "latest" ]; then
+          BASE_URL="https://github.com/jrsimog/pactox/releases/latest/download"
+        else
+          BASE_URL="https://github.com/jrsimog/pactox/releases/download/${RESOLVED_VERSION}"
+        fi
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "${TMP_DIR}"' EXIT
+        ARCHIVE="pactox-${TARGET}.${EXT}"
+        curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
+        curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP_DIR}/SHA256SUMS"
+        EXPECTED_HASH="$(awk -v file="${ARCHIVE}" '$2 == file || $2 == "*" file { print $1; exit }' "${TMP_DIR}/SHA256SUMS")"
+        if [ -z "${EXPECTED_HASH}" ]; then
+          echo "Checksum entry not found for ${ARCHIVE} in SHA256SUMS" >&2
+          exit 2
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL_HASH="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+        elif command -v shasum >/dev/null 2>&1; then
+          ACTUAL_HASH="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+        else
+          echo "Neither sha256sum nor shasum is available on this runner" >&2
+          exit 2
+        fi
+        if [ "${EXPECTED_HASH}" != "${ACTUAL_HASH}" ]; then
+          echo "SHA-256 verification failed for ${ARCHIVE}" >&2
+          exit 2
+        fi
+        if [ "${EXT}" = "tar.gz" ]; then
+          tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"
+        elif command -v unzip >/dev/null 2>&1; then
+          unzip -q "${TMP_DIR}/${ARCHIVE}" -d "${TMP_DIR}"
+        else
+          powershell.exe -NoProfile -Command "Expand-Archive -Path '${TMP_DIR}/${ARCHIVE}' -DestinationPath '${TMP_DIR}' -Force"
+        fi
+        INSTALL_DIR="${RUNNER_TEMP}/pactox-bin"
+        mkdir -p "${INSTALL_DIR}"
+        install -m 0755 "${TMP_DIR}/${BIN}" "${INSTALL_DIR}/${BIN}"
+        echo "${INSTALL_DIR}" >> "${GITHUB_PATH}"
+
+    - name: Run pactox check and write Step Summary
+      shell: bash
+      env:
+        PACTOX_STDIO: ${{ inputs.stdio }}
+        PACTOX_INPUT: ${{ inputs.input }}
+        PACTOX_BASELINE: ${{ inputs.baseline }}
+        PACTOX_AUTO_BASELINE: ${{ inputs.auto-baseline }}
+        PACTOX_BASELINE_MODE: ${{ inputs.baseline-mode }}
+        PACTOX_TIMEOUT: ${{ inputs.timeout }}
+        PACTOX_CONFIG: ${{ inputs.config }}
+        PACTOX_PROVIDERS: ${{ inputs.providers }}
+        PACTOX_FAIL_ON: ${{ inputs.fail-on }}
+        PACTOX_MAX_TOKENS: ${{ inputs.max-tokens }}
+        PACTOX_MAX_DELTA: ${{ inputs.max-delta }}
+        PACTOX_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+      run: |
+        set -euo pipefail
+        if [ -n "${PACTOX_STDIO}" ] && [ -n "${PACTOX_INPUT}" ]; then
+          echo "Pass either 'stdio' or 'input', not both." >&2
+          exit 2
+        fi
+        if [ -z "${PACTOX_STDIO}" ] && [ -z "${PACTOX_INPUT}" ]; then
+          echo "Missing contract source: set 'stdio' (live MCP command) or 'input' (snapshot JSON)." >&2
+          exit 2
+        fi
+        SUMMARY_FILE="${RUNNER_TEMP}/pactox-summary.md"
+        ARGS=(
+          --format terminal
+          --markdown-out "${SUMMARY_FILE}"
+        )
+        if [ -n "${PACTOX_STDIO}" ]; then
+          ARGS+=(--stdio "${PACTOX_STDIO}")
+        else
+          ARGS+=(--input "${PACTOX_INPUT}")
+        fi
+        if [ -n "${PACTOX_BASELINE}" ]; then
+          ARGS+=(--baseline "${PACTOX_BASELINE}")
+        elif [ "${PACTOX_AUTO_BASELINE}" = "true" ] && [ -f "mcp.lock.json" ]; then
+          if [ -z "${PACTOX_INPUT}" ] || [ "${PACTOX_INPUT}" != "mcp.lock.json" ] && [ "${PACTOX_INPUT}" != "./mcp.lock.json" ]; then
+            ARGS+=(--baseline "mcp.lock.json")
+          fi
+        fi
+        if [ "${PACTOX_BASELINE_MODE}" = "true" ]; then
+          ARGS+=(--baseline-mode)
+        fi
+        if [ -n "${PACTOX_TIMEOUT}" ]; then
+          ARGS+=(--timeout "${PACTOX_TIMEOUT}")
+        fi
+        if [ -n "${PACTOX_CONFIG}" ]; then
+          ARGS+=(--config "${PACTOX_CONFIG}")
+        fi
+        if [ -n "${PACTOX_PROVIDERS}" ]; then
+          ARGS+=(--providers "${PACTOX_PROVIDERS}")
+        fi
+        if [ -n "${PACTOX_FAIL_ON}" ]; then
+          ARGS+=(--fail-on "${PACTOX_FAIL_ON}")
+        fi
+        if [ -n "${PACTOX_MAX_TOKENS}" ]; then
+          ARGS+=(--max-tokens "${PACTOX_MAX_TOKENS}")
+        fi
+        if [ -n "${PACTOX_MAX_DELTA}" ]; then
+          ARGS+=(--max-delta "${PACTOX_MAX_DELTA}")
+        fi
+        if [ -n "${PACTOX_SARIF_OUTPUT}" ]; then
+          ARGS+=(--sarif-out "${PACTOX_SARIF_OUTPUT}")
+        fi
+        RC=0
+        pactox check "${ARGS[@]}" || RC=$?
+        if [ -f "${SUMMARY_FILE}" ]; then
+          cat "${SUMMARY_FILE}" >> "${GITHUB_STEP_SUMMARY}"
+        fi
+        exit "${RC}"
