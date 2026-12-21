@@ -16,7 +16,15 @@ inputs:
     required: false
     default: ''
   input:
-    description: 'Path to an existing head MCP contract snapshot JSON (alternative to stdio).'
+    description: 'Path to an existing head MCP contract snapshot JSON (alternative to stdio/http).'
+    required: false
+    default: ''
+  http:
+    description: 'Streamable HTTP or legacy SSE MCP endpoint URL (alternative to stdio/input).'
+    required: false
+    default: ''
+  headers:
+    description: 'Optional newline-separated HTTP headers in Name: Value format for http mode.'
     required: false
     default: ''
   baseline:
@@ -32,7 +40,7 @@ inputs:
     required: false
     default: ''
   timeout:
-    description: 'Optional per-request timeout in seconds for live stdio capture.'
+    description: 'Optional per-request timeout in seconds for live stdio or http capture.'
     required: false
     default: ''
   config:
@@ -73,6 +81,7 @@ runs:
       env:
         PACTOX_VERSION: ${{ inputs.version }}
         ACTION_REF: ${{ github.action_ref }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
         OS="$(uname -s)"
@@ -94,7 +103,18 @@ runs:
         if [ "${PACTOX_VERSION}" = "auto" ]; then
           case "${ACTION_REF:-}" in
             v*) RESOLVED_VERSION="${ACTION_REF}" ;;
-            *)  RESOLVED_VERSION="latest" ;;
+            *)
+              RESOLVED_VERSION="latest"
+              if [ -n "${ACTION_PATH:-}" ] && [ -f "${ACTION_PATH}/Cargo.toml" ]; then
+                CARGO_VER="$(awk -F'"' '/^\[workspace\.package\]/{in_pkg=1;next} /^\[/{in_pkg=0} in_pkg && $1 ~ /^version[[:space:]]*=/ {print $2; exit}' "${ACTION_PATH}/Cargo.toml")"
+                if [ -n "${CARGO_VER}" ]; then
+                  CANDIDATE="v${CARGO_VER}"
+                  if curl -fsIL "https://github.com/jrsimog/pactox/releases/download/${CANDIDATE}/SHA256SUMS" >/dev/null 2>&1; then
+                    RESOLVED_VERSION="${CANDIDATE}"
+                  fi
+                fi
+              fi
+              ;;
           esac
         else
           RESOLVED_VERSION="${PACTOX_VERSION}"
@@ -143,6 +163,8 @@ runs:
       env:
         PACTOX_STDIO: ${{ inputs.stdio }}
         PACTOX_INPUT: ${{ inputs.input }}
+        PACTOX_HTTP: ${{ inputs.http }}
+        PACTOX_HEADERS: ${{ inputs.headers }}
         PACTOX_BASELINE: ${{ inputs.baseline }}
         PACTOX_AUTO_BASELINE: ${{ inputs.auto-baseline }}
         PACTOX_BASELINE_MODE: ${{ inputs.baseline-mode }}
@@ -155,12 +177,20 @@ runs:
         PACTOX_SARIF_OUTPUT: ${{ inputs.sarif-output }}
       run: |
         set -euo pipefail
-        if [ -n "${PACTOX_STDIO}" ] && [ -n "${PACTOX_INPUT}" ]; then
-          echo "Pass either 'stdio' or 'input', not both." >&2
+        SRC_COUNT=0
+        [ -n "${PACTOX_STDIO}" ] && SRC_COUNT=$((SRC_COUNT + 1))
+        [ -n "${PACTOX_INPUT}" ] && SRC_COUNT=$((SRC_COUNT + 1))
+        [ -n "${PACTOX_HTTP}" ] && SRC_COUNT=$((SRC_COUNT + 1))
+        if [ "${SRC_COUNT}" -gt 1 ]; then
+          echo "Pass only one contract source: 'stdio', 'input', or 'http'." >&2
           exit 2
         fi
-        if [ -z "${PACTOX_STDIO}" ] && [ -z "${PACTOX_INPUT}" ]; then
-          echo "Missing contract source: set 'stdio' (live MCP command) or 'input' (snapshot JSON)." >&2
+        if [ "${SRC_COUNT}" -eq 0 ]; then
+          echo "Missing contract source: set 'stdio', 'input', or 'http'." >&2
+          exit 2
+        fi
+        if [ -z "${PACTOX_HTTP}" ] && [ -n "${PACTOX_HEADERS}" ]; then
+          echo "'headers' input requires 'http'." >&2
           exit 2
         fi
         SUMMARY_FILE="${RUNNER_TEMP}/pactox-summary.md"
@@ -170,6 +200,16 @@ runs:
         )
         if [ -n "${PACTOX_STDIO}" ]; then
           ARGS+=(--stdio "${PACTOX_STDIO}")
+        elif [ -n "${PACTOX_HTTP}" ]; then
+          ARGS+=(--http "${PACTOX_HTTP}")
+          if [ -n "${PACTOX_HEADERS}" ]; then
+            while IFS= read -r hdr_line || [ -n "${hdr_line}" ]; do
+              hdr_line="${hdr_line%$'\r'}"
+              if [ -n "${hdr_line}" ]; then
+                ARGS+=(--header "${hdr_line}")
+              fi
+            done <<< "${PACTOX_HEADERS}"
+          fi
         else
           ARGS+=(--input "${PACTOX_INPUT}")
         fi

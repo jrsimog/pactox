@@ -24,6 +24,7 @@ pactox-transport = { path = "crates/pactox-transport", version = "0.1.0" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -6,8 +6,8 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TransportError {
-    /// Live capture for this transport mode is not yet enabled in `v0.1.0`.
-    #[error("live transport `{0}` is scheduled for milestone v0.2.0")]
+    /// Live capture for this transport mode is not supported by this build.
+    #[error("live transport `{0}` is not supported")]
     NotImplemented(&'static str),
 
     /// Caller supplied incompatible transport flags or invalid command syntax.
@@ -45,6 +45,15 @@ pub enum TransportError {
         timeout_secs: u64,
         /// Optional excerpt captured from child stderr.
         stderr: Option<String>,
+    },
+
+    /// An HTTP or SSE transport operation failed.
+    #[error("HTTP transport error for `{url}`: {message}")]
+    Http {
+        /// Redacted target URL.
+        url: String,
+        /// Human-readable transport failure message.
+        message: String,
     },
 
     /// Server returned a JSON-RPC error object for an RPC call.

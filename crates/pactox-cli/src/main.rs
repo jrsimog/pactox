@@ -2,27 +2,27 @@
 
 mod config;
 mod exit_codes;
+mod source;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use pactox_core::{
-    ContractSnapshot, DiffOptions, Finding, Provider, SecurityOptions, Severity, TokenBudget,
-    check_compatibility, compute_scorecard, diff_snapshots_with_options, evaluate_budget,
-    find_rule, render_diff_json, render_json, render_markdown, render_sarif, render_terminal,
-    scan_security_with_options,
+    DiffOptions, Finding, Provider, SecurityOptions, Severity, TokenBudget, check_compatibility,
+    compute_scorecard, diff_snapshots_with_options, evaluate_budget, find_rule, render_diff_json,
+    render_json, render_markdown, render_sarif, render_terminal, scan_security_with_options,
 };
-use pactox_transport::{
-    CaptureTiming, capture_stdio_snapshot, parse_stdio_command, select_safe_smoke_tools,
-};
+use pactox_transport::select_safe_smoke_tools;
 
 use crate::config::load_config;
 use crate::exit_codes::ExitPolicy;
+use crate::source::{
+    execute_live_smoke, load_snapshot, render_smoke_terminal, resolve_live_source, resolve_snapshot,
+};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 
@@ -79,7 +79,7 @@ enum Commands {
         #[arg(long, default_value = ".github/workflows/pactox.yml")]
         workflow_path: PathBuf,
     },
-    /// Capture an MCP server contract snapshot into a lockfile from JSON or live `stdio`.
+    /// Capture an MCP server contract snapshot into a lockfile from JSON, live `stdio`, or HTTP/SSE.
     Snapshot {
         /// Path to an existing JSON snapshot to canonicalize.
         #[arg(long)]
@@ -87,7 +87,13 @@ enum Commands {
         /// Command string to launch a live MCP server over `stdio`.
         #[arg(long)]
         stdio: Option<String>,
-        /// Per-request timeout in seconds for live `stdio` capture.
+        /// Streamable HTTP or legacy SSE MCP endpoint URL.
+        #[arg(long)]
+        http: Option<String>,
+        /// Optional HTTP header in `Name: Value` format (repeatable).
+        #[arg(short = 'H', long = "header")]
+        headers: Vec<String>,
+        /// Per-request timeout in seconds for live capture.
         #[arg(long)]
         timeout: Option<u64>,
         /// Destination lockfile path (defaults to `lockfile` from `.pactox.toml`).
@@ -108,7 +114,13 @@ enum Commands {
         /// Command string to capture the head contract live over `stdio`.
         #[arg(long)]
         head_stdio: Option<String>,
-        /// Per-request timeout in seconds for live `stdio` capture.
+        /// Streamable HTTP or legacy SSE MCP endpoint URL for the head contract.
+        #[arg(long)]
+        head_http: Option<String>,
+        /// Optional HTTP header in `Name: Value` format (repeatable).
+        #[arg(short = 'H', long = "header")]
+        headers: Vec<String>,
+        /// Per-request timeout in seconds for live capture.
         #[arg(long)]
         timeout: Option<u64>,
         /// Optional path to a `.pactox.toml` configuration file.
@@ -129,7 +141,13 @@ enum Commands {
         /// Command string to capture the contract live over `stdio`.
         #[arg(long)]
         stdio: Option<String>,
-        /// Per-request timeout in seconds for live `stdio` capture.
+        /// Streamable HTTP or legacy SSE MCP endpoint URL.
+        #[arg(long)]
+        http: Option<String>,
+        /// Optional HTTP header in `Name: Value` format (repeatable).
+        #[arg(short = 'H', long = "header")]
+        headers: Vec<String>,
+        /// Per-request timeout in seconds for live capture.
         #[arg(long)]
         timeout: Option<u64>,
         /// Comma-separated compatibility profiles (e.g. `claude,gemini,openai-strict`).
@@ -153,7 +171,13 @@ enum Commands {
         /// Command string to capture the head contract live over `stdio`.
         #[arg(long)]
         stdio: Option<String>,
-        /// Per-request timeout in seconds for live `stdio` capture.
+        /// Streamable HTTP or legacy SSE MCP endpoint URL.
+        #[arg(long)]
+        http: Option<String>,
+        /// Optional HTTP header in `Name: Value` format (repeatable).
+        #[arg(short = 'H', long = "header")]
+        headers: Vec<String>,
+        /// Per-request timeout in seconds for live capture.
         #[arg(long)]
         timeout: Option<u64>,
         /// Optional baseline contract snapshot JSON file for diff and delta checks.
@@ -187,7 +211,7 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
         format: OutputFormat,
     },
-    /// List tools eligible for safe read-only smoke testing.
+    /// List or execute safe read-only smoke tests against an MCP server.
     Smoke {
         /// Contract snapshot JSON file.
         #[arg(long)]
@@ -195,12 +219,24 @@ enum Commands {
         /// Command string to capture the contract live over `stdio`.
         #[arg(long)]
         stdio: Option<String>,
-        /// Per-request timeout in seconds for live `stdio` capture.
+        /// Streamable HTTP or legacy SSE MCP endpoint URL.
+        #[arg(long)]
+        http: Option<String>,
+        /// Optional HTTP header in `Name: Value` format (repeatable).
+        #[arg(short = 'H', long = "header")]
+        headers: Vec<String>,
+        /// Execute eligible tools live via `tools/call` instead of only listing them.
+        #[arg(long)]
+        execute: bool,
+        /// Per-request timeout in seconds for live smoke capture and execution.
         #[arg(long)]
         timeout: Option<u64>,
         /// Optional path to a `.pactox.toml` configuration file.
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Output format for smoke results.
+        #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
+        format: OutputFormat,
     },
     /// Explain a built-in rule ID, rationale, and remediation guidance.
     Explain {
@@ -241,6 +277,8 @@ fn run(cli: Cli) -> Result<i32> {
         Commands::Snapshot {
             input,
             stdio,
+            http,
+            headers,
             timeout,
             output,
             config,
@@ -248,8 +286,13 @@ fn run(cli: Cli) -> Result<i32> {
             let cfg = load_config(config.as_deref())?;
             let target_output = output.unwrap_or_else(|| PathBuf::from(&cfg.lockfile));
             let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
-            let (raw_snap, timing) =
-                resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            let (raw_snap, timing) = resolve_snapshot(
+                input.as_deref(),
+                stdio.as_deref(),
+                http.as_deref(),
+                &headers,
+                timeout_secs,
+            )?;
             let snap = raw_snap.canonicalized();
             let digest = snap.compute_digest()?;
             let encoded = serde_json::to_string_pretty(&snap)?;
@@ -270,6 +313,8 @@ fn run(cli: Cli) -> Result<i32> {
             base,
             head,
             head_stdio,
+            head_http,
+            headers,
             timeout,
             config,
             fail_on,
@@ -279,8 +324,13 @@ fn run(cli: Cli) -> Result<i32> {
             let base_path = base.unwrap_or_else(|| PathBuf::from(&cfg.lockfile));
             let base_snap = load_snapshot(&base_path)?;
             let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
-            let (head_snap, timing) =
-                resolve_snapshot(head.as_deref(), head_stdio.as_deref(), timeout_secs)?;
+            let (head_snap, timing) = resolve_snapshot(
+                head.as_deref(),
+                head_stdio.as_deref(),
+                head_http.as_deref(),
+                &headers,
+                timeout_secs,
+            )?;
             let diff_opts = DiffOptions {
                 detect_description_drift: cfg.diff.detect_description_drift,
             };
@@ -327,6 +377,8 @@ fn run(cli: Cli) -> Result<i32> {
         Commands::Compat {
             input,
             stdio,
+            http,
+            headers,
             timeout,
             providers,
             fail_on_warning,
@@ -336,8 +388,13 @@ fn run(cli: Cli) -> Result<i32> {
             let cfg = load_config(config.as_deref())?;
             let active_providers = providers.unwrap_or(cfg.compat.providers);
             let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
-            let (snap, timing) =
-                resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            let (snap, timing) = resolve_snapshot(
+                input.as_deref(),
+                stdio.as_deref(),
+                http.as_deref(),
+                &headers,
+                timeout_secs,
+            )?;
             let findings = check_compatibility(&snap, &active_providers);
             let budget = TokenBudget {
                 max_total: cfg.tokens.max_total,
@@ -377,6 +434,8 @@ fn run(cli: Cli) -> Result<i32> {
         Commands::Check {
             input,
             stdio,
+            http,
+            headers,
             timeout,
             baseline,
             config,
@@ -391,8 +450,13 @@ fn run(cli: Cli) -> Result<i32> {
         } => {
             let cfg = load_config(config.as_deref())?;
             let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
-            let (head, timing) =
-                resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            let (head, timing) = resolve_snapshot(
+                input.as_deref(),
+                stdio.as_deref(),
+                http.as_deref(),
+                &headers,
+                timeout_secs,
+            )?;
             let base = match baseline {
                 Some(path) => Some(load_snapshot(&path)?),
                 None => None,
@@ -482,12 +546,46 @@ fn run(cli: Cli) -> Result<i32> {
         Commands::Smoke {
             input,
             stdio,
+            http,
+            headers,
+            execute,
             timeout,
             config,
+            format,
         } => {
             let cfg = load_config(config.as_deref())?;
             let timeout_secs = timeout.unwrap_or(cfg.smoke.timeout_seconds);
-            let (snap, _) = resolve_snapshot(input.as_deref(), stdio.as_deref(), timeout_secs)?;
+            if execute {
+                let live_source = resolve_live_source(
+                    input.as_deref(),
+                    stdio.as_deref(),
+                    http.as_deref(),
+                    &headers,
+                )?;
+                let report =
+                    execute_live_smoke(&live_source, timeout_secs, cfg.smoke.read_only_only)?;
+                match format {
+                    OutputFormat::Json => {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    }
+                    OutputFormat::Terminal => {
+                        print!("{}", render_smoke_terminal(&report));
+                    }
+                    _ => bail!("`smoke --execute` supports --format terminal or --format json"),
+                }
+                if report.failed > 0 {
+                    return Ok(exit_codes::EXIT_RUNTIME);
+                }
+                return Ok(exit_codes::EXIT_OK);
+            }
+
+            let (snap, _) = resolve_snapshot(
+                input.as_deref(),
+                stdio.as_deref(),
+                http.as_deref(),
+                &headers,
+                timeout_secs,
+            )?;
             let selected: Vec<&str> = if cfg.smoke.read_only_only {
                 select_safe_smoke_tools(&snap)
                     .into_iter()
@@ -496,12 +594,20 @@ fn run(cli: Cli) -> Result<i32> {
             } else {
                 snap.tools.iter().map(|t| t.name.as_str()).collect()
             };
-            println!(
-                "Safe read-only tools selected for smoke testing: {}",
-                selected.len()
-            );
-            for name in selected {
-                println!("  - {name}");
+            match format {
+                OutputFormat::Json => {
+                    println!("{}", serde_json::to_string_pretty(&selected)?);
+                }
+                OutputFormat::Terminal => {
+                    println!(
+                        "Safe read-only tools selected for smoke testing: {}",
+                        selected.len()
+                    );
+                    for name in selected {
+                        println!("  - {name}");
+                    }
+                }
+                _ => bail!("`smoke` supports --format terminal or --format json"),
             }
             Ok(exit_codes::EXIT_OK)
         }
@@ -572,32 +678,6 @@ fn handle_init(config: &Path, github_workflow: bool, workflow_path: &Path) -> Re
         config.display()
     );
     Ok(exit_codes::EXIT_OK)
-}
-
-fn resolve_snapshot(
-    input: Option<&Path>,
-    stdio: Option<&str>,
-    timeout_secs: u64,
-) -> Result<(ContractSnapshot, Option<CaptureTiming>)> {
-    match (input, stdio) {
-        (Some(path), None) => Ok((load_snapshot(path)?, None)),
-        (None, Some(raw_cmd)) => {
-            let cfg = parse_stdio_command(raw_cmd, Duration::from_secs(timeout_secs))?;
-            let outcome = capture_stdio_snapshot(&cfg)?;
-            Ok((outcome.snapshot, Some(outcome.timing)))
-        }
-        (Some(_), Some(_)) => bail!("pass either --input or --stdio, not both"),
-        (None, None) => bail!("missing contract source: pass --input <file> or --stdio <command>"),
-    }
-}
-
-fn load_snapshot(path: &Path) -> Result<ContractSnapshot> {
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
-    let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-    let snap: ContractSnapshot = serde_json::from_str(trimmed)
-        .with_context(|| format!("invalid JSON snapshot in {}", path.display()))?;
-    Ok(snap)
 }
 
 fn write_report_file(path: &Path, content: &str) -> Result<()> {

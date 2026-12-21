@@ -371,3 +371,241 @@ fn diff_json_outputs_semver_bump_and_changes() {
     assert_eq!(parsed["semver_bump"], "minor");
     assert_eq!(parsed["changes"].as_array().unwrap().len(), 1);
 }
+
+fn spawn_mock_http_mcp(
+    fail_smoke_tool: bool,
+    required_auth: Option<&'static str>,
+) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let url = format!("http://{addr}/mcp");
+
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            let header_end = loop {
+                let Ok(n) = stream.read(&mut chunk) else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+            if let Some(expected) = required_auth
+                && !headers
+                    .to_ascii_lowercase()
+                    .contains(&expected.to_ascii_lowercase())
+            {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                continue;
+            }
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.trim()
+                        .eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while buf.len() < header_end + content_length {
+                let Ok(n) = stream.read(&mut chunk) else {
+                    return;
+                };
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let Ok(msg) =
+                serde_json::from_slice::<Value>(&buf[header_end..header_end + content_length])
+            else {
+                continue;
+            };
+            let resp = match msg["method"].as_str().unwrap_or("") {
+                "initialize" => json!({
+                    "jsonrpc": "2.0",
+                    "id": msg["id"],
+                    "result": {
+                        "protocolVersion": "2026-07-28",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "cli-http-mcp", "version": "1.0.0"}
+                    }
+                }),
+                "notifications/initialized" => {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    continue;
+                }
+                "tools/list" => json!({
+                    "jsonrpc": "2.0",
+                    "id": msg["id"],
+                    "result": {
+                        "tools": [
+                            {
+                                "name": "ping_status",
+                                "description": "Check server status",
+                                "inputSchema": {"type": "object", "properties": {}},
+                                "annotations": {"readOnlyHint": true}
+                            },
+                            {
+                                "name": "delete_item",
+                                "description": "Delete an item",
+                                "inputSchema": {"type": "object", "properties": {}},
+                                "annotations": {"readOnlyHint": false, "destructiveHint": true}
+                            }
+                        ]
+                    }
+                }),
+                "tools/call" => {
+                    if fail_smoke_tool {
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": msg["id"],
+                            "result": {"content": [{"type": "text", "text": "smoke boom"}], "isError": true}
+                        })
+                    } else {
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": msg["id"],
+                            "result": {"content": [{"type": "text", "text": "pong"}], "isError": false}
+                        })
+                    }
+                }
+                _ => continue,
+            };
+            let body = resp.to_string();
+            let raw = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(raw.as_bytes());
+        }
+    });
+
+    Ok(url)
+}
+
+#[test]
+fn http_check_snapshot_and_diff_work_with_headers() {
+    let url = spawn_mock_http_mcp(false, Some("authorization: Bearer test-token")).unwrap();
+    let dir = tempdir().unwrap();
+    let lock = dir.path().join("mcp.lock.json");
+
+    let snap = pactox_bin()
+        .current_dir(dir.path())
+        .args([
+            "snapshot",
+            "--http",
+            &url,
+            "-H",
+            "Authorization: Bearer test-token",
+            "--output",
+        ])
+        .arg(&lock)
+        .output()
+        .unwrap();
+    assert_eq!(snap.status.code(), Some(0));
+    assert!(lock.exists());
+
+    let check = pactox_bin()
+        .current_dir(dir.path())
+        .args([
+            "check",
+            "--http",
+            &url,
+            "--header",
+            "Authorization: Bearer test-token",
+            "--baseline",
+        ])
+        .arg(&lock)
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&check.stdout).contains("Score: 100/100 (Grade A)"));
+
+    let diff = pactox_bin()
+        .current_dir(dir.path())
+        .args(["diff", "--base"])
+        .arg(&lock)
+        .args([
+            "--head-http",
+            &url,
+            "-H",
+            "Authorization: Bearer test-token",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(diff.status.code(), Some(0));
+    let parsed: Value = serde_json::from_slice(&diff.stdout).unwrap();
+    assert_eq!(parsed["semver_bump"], "none");
+}
+
+#[test]
+fn smoke_execute_http_reports_pass_and_failure_exit_codes() {
+    let ok_url = spawn_mock_http_mcp(false, None).unwrap();
+    let ok_out = pactox_bin()
+        .args(["smoke", "--http", &ok_url, "--execute", "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(ok_out.status.code(), Some(0));
+    let ok_json: Value = serde_json::from_slice(&ok_out.stdout).unwrap();
+    assert_eq!(ok_json["passed"], 1);
+    assert_eq!(ok_json["failed"], 0);
+    assert_eq!(ok_json["selected"], 1);
+
+    let fail_url = spawn_mock_http_mcp(true, None).unwrap();
+    let fail_out = pactox_bin()
+        .args([
+            "smoke",
+            "--http",
+            &fail_url,
+            "--execute",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(fail_out.status.code(), Some(2));
+    let fail_json: Value = serde_json::from_slice(&fail_out.stdout).unwrap();
+    assert_eq!(fail_json["failed"], 1);
+    assert_eq!(fail_json["results"][0]["message"], "smoke boom");
+}
+
+#[test]
+fn cli_rejects_conflicting_http_header_and_smoke_execute_flags() {
+    let dir = tempdir().unwrap();
+    let snap = dir.path().join("head.json");
+    fs::write(&snap, serde_json::to_string(&clean_snapshot()).unwrap()).unwrap();
+
+    let header_without_http = pactox_bin()
+        .args(["check", "--input"])
+        .arg(&snap)
+        .args(["--header", "X-Test: 1"])
+        .output()
+        .unwrap();
+    assert_eq!(header_without_http.status.code(), Some(2));
+
+    let execute_static = pactox_bin()
+        .args(["smoke", "--input"])
+        .arg(&snap)
+        .args(["--execute"])
+        .output()
+        .unwrap();
+    assert_eq!(execute_static.status.code(), Some(2));
+}

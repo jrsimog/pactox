@@ -1,6 +1,6 @@
 [package]
 name = "pactox-transport"
-description = "Live stdio MCP capture, transport configuration, credential redaction, and safe read-only smoke helpers for pactox."
+description = "Live stdio and Streamable HTTP/SSE MCP capture, credential redaction, and safe read-only smoke helpers for pactox."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,9 +15,14 @@ categories.workspace = true
 
 [dependencies]
 pactox-core.workspace = true
+reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "macros"] }
 
 [lints]
 workspace = true

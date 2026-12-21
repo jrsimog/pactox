@@ -4,23 +4,22 @@ use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use pactox_core::{
-    ContractSnapshot, PromptContract, ResourceContract, ServerIdentity, ToolAnnotations,
-    ToolContract,
-};
+use pactox_core::ContractSnapshot;
 use serde_json::{Value, json};
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 };
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::task::JoinHandle;
 
 use crate::error::TransportError;
+use crate::protocol::{
+    MAX_LINE_BYTES, MAX_PAGES, build_initialize_params, extract_jsonrpc_result,
+    parse_prompt_contract, parse_resource_contract, parse_server_identity, parse_tool_contract,
+    redact_header_value, redact_url_credentials,
+};
 
-const PROTOCOL_VERSION: &str = "2026-07-28";
-const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_PAGES: usize = 100;
 const MAX_STDERR_BYTES: usize = 2048;
-const METHOD_NOT_FOUND: i64 = -32601;
 
 const SENSITIVE_KEYS: &[&str] = &[
     "token",
@@ -35,18 +34,6 @@ const SENSITIVE_KEYS: &[&str] = &[
 ];
 
 const HEADER_FLAGS: &[&str] = &["-H", "--header", "--headers"];
-
-const SENSITIVE_HEADERS: &[&str] = &[
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key",
-    "api-key",
-    "x-auth-token",
-    "token",
-    "secret",
-];
 
 /// Configuration for launching a `stdio` MCP server subprocess.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,75 +177,150 @@ pub fn capture_stdio_snapshot(config: &StdioConfig) -> Result<CaptureOutcome, Tr
 pub async fn capture_stdio_snapshot_async(
     config: &StdioConfig,
 ) -> Result<CaptureOutcome, TransportError> {
-    let mut cmd = Command::new(&config.command);
-    cmd.args(&config.args)
-        .envs(&config.env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let mut child = cmd.spawn().map_err(|source| TransportError::SpawnFailed {
-        command: format_redacted_command(&config.command, &config.args),
-        source,
-    })?;
-
-    let Some(mut stdin) = child.stdin.take() else {
-        return Err(TransportError::Protocol(
-            "child stdin pipe was unavailable".to_string(),
-        ));
-    };
-    let Some(stdout) = child.stdout.take() else {
-        return Err(TransportError::Protocol(
-            "child stdout pipe was unavailable".to_string(),
-        ));
-    };
-    let stderr_task = child.stderr.take().map(|mut stderr| {
-        tokio::spawn(async move {
-            let mut captured = Vec::new();
-            let mut buf = [0u8; 512];
-            while let Ok(read) = stderr.read(&mut buf).await {
-                if read == 0 {
-                    break;
-                }
-                let remaining = MAX_STDERR_BYTES.saturating_sub(captured.len());
-                if remaining > 0 {
-                    let take = remaining.min(read);
-                    captured.extend_from_slice(&buf[..take]);
-                }
-            }
-            String::from_utf8_lossy(&captured).trim().to_string()
-        })
-    });
-
-    let mut reader = BufReader::new(stdout);
-    let session_result = run_mcp_session(&mut reader, &mut stdin, config.timeout).await;
-
-    drop(stdin);
-    drop(reader);
-    if tokio::time::timeout(Duration::from_millis(250), child.wait())
-        .await
-        .is_err()
-    {
-        let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_millis(250), child.wait()).await;
-    }
-
-    let stderr_excerpt = match stderr_task {
-        Some(handle) => match tokio::time::timeout(Duration::from_millis(150), handle).await {
-            Ok(Ok(text)) if !text.is_empty() => Some(text),
-            _ => None,
-        },
-        None => None,
-    };
-
-    match session_result {
+    let mut session = StdioSession::spawn(config)?;
+    let result = session.discover_contract(config.timeout).await;
+    let stderr_excerpt = session.shutdown().await;
+    match result {
         Ok(outcome) => Ok(outcome),
         Err(err) => Err(attach_stderr(err, stderr_excerpt.as_deref())),
     }
 }
 
-async fn run_mcp_session<R, W>(
+/// Live `stdio` MCP session supporting contract discovery and read-only tool invocation.
+pub(crate) struct StdioSession {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    reader: Option<BufReader<ChildStdout>>,
+    stderr_task: Option<JoinHandle<String>>,
+    next_id: i64,
+}
+
+impl StdioSession {
+    /// Spawns the configured MCP server subprocess with bounded stderr draining.
+    pub(crate) fn spawn(config: &StdioConfig) -> Result<Self, TransportError> {
+        let mut cmd = Command::new(&config.command);
+        cmd.args(&config.args)
+            .envs(&config.env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = cmd.spawn().map_err(|source| TransportError::SpawnFailed {
+            command: format_redacted_command(&config.command, &config.args),
+            source,
+        })?;
+
+        let Some(stdin) = child.stdin.take() else {
+            return Err(TransportError::Protocol(
+                "child stdin pipe was unavailable".to_string(),
+            ));
+        };
+        let Some(stdout) = child.stdout.take() else {
+            return Err(TransportError::Protocol(
+                "child stdout pipe was unavailable".to_string(),
+            ));
+        };
+        let stderr_task = child.stderr.take().map(|mut stderr| {
+            tokio::spawn(async move {
+                let mut captured = Vec::new();
+                let mut buf = [0u8; 512];
+                while let Ok(read) = stderr.read(&mut buf).await {
+                    if read == 0 {
+                        break;
+                    }
+                    let remaining = MAX_STDERR_BYTES.saturating_sub(captured.len());
+                    if remaining > 0 {
+                        let take = remaining.min(read);
+                        captured.extend_from_slice(&buf[..take]);
+                    }
+                }
+                String::from_utf8_lossy(&captured).trim().to_string()
+            })
+        });
+
+        Ok(Self {
+            child,
+            stdin: Some(stdin),
+            reader: Some(BufReader::new(stdout)),
+            stderr_task,
+            next_id: 1,
+        })
+    }
+
+    /// Runs `initialize`, `notifications/initialized`, and paginated discovery on this session.
+    pub(crate) async fn discover_contract(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<CaptureOutcome, TransportError> {
+        let Some(reader) = self.reader.as_mut() else {
+            return Err(TransportError::Protocol(
+                "stdio reader was already closed".to_string(),
+            ));
+        };
+        let Some(writer) = self.stdin.as_mut() else {
+            return Err(TransportError::Protocol(
+                "stdio writer was already closed".to_string(),
+            ));
+        };
+        run_mcp_session_with_id(reader, writer, &mut self.next_id, timeout).await
+    }
+
+    /// Calls a single tool via `tools/call` on an initialized session.
+    pub(crate) async fn call_tool(
+        &mut self,
+        name: &str,
+        arguments: &Value,
+        timeout: Duration,
+    ) -> Result<Option<Value>, TransportError> {
+        let Some(reader) = self.reader.as_mut() else {
+            return Err(TransportError::Protocol(
+                "stdio reader was already closed".to_string(),
+            ));
+        };
+        let Some(writer) = self.stdin.as_mut() else {
+            return Err(TransportError::Protocol(
+                "stdio writer was already closed".to_string(),
+            ));
+        };
+        let params = json!({
+            "name": name,
+            "arguments": arguments
+        });
+        send_rpc(
+            reader,
+            writer,
+            &mut self.next_id,
+            "tools/call",
+            params,
+            timeout,
+        )
+        .await
+    }
+
+    /// Closes stdio pipes, waits briefly for clean exit, kills if stalled, and returns stderr.
+    pub(crate) async fn shutdown(mut self) -> Option<String> {
+        drop(self.stdin.take());
+        drop(self.reader.take());
+        if tokio::time::timeout(Duration::from_millis(250), self.child.wait())
+            .await
+            .is_err()
+        {
+            let _ = self.child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_millis(250), self.child.wait()).await;
+        }
+        match self.stderr_task {
+            Some(handle) => match tokio::time::timeout(Duration::from_millis(150), handle).await {
+                Ok(Ok(text)) if !text.is_empty() => Some(text),
+                _ => None,
+            },
+            None => None,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn run_mcp_session<R, W>(
     reader: &mut R,
     writer: &mut W,
     timeout: Duration,
@@ -267,23 +329,27 @@ where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut next_id: i64 = 1;
+    let mut next_id = 1;
+    run_mcp_session_with_id(reader, writer, &mut next_id, timeout).await
+}
 
+async fn run_mcp_session_with_id<R, W>(
+    reader: &mut R,
+    writer: &mut W,
+    next_id: &mut i64,
+    timeout: Duration,
+) -> Result<CaptureOutcome, TransportError>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     let init_start = Instant::now();
-    let init_params = json!({
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {},
-        "clientInfo": {
-            "name": "pactox",
-            "version": env!("CARGO_PKG_VERSION")
-        }
-    });
     let init_result = send_rpc(
         reader,
         writer,
-        &mut next_id,
+        next_id,
         "initialize",
-        init_params,
+        build_initialize_params(),
         timeout,
     )
     .await?
@@ -292,31 +358,14 @@ where
     })?;
     let initialize_ms = u64::try_from(init_start.elapsed().as_millis()).unwrap_or(u64::MAX);
 
-    let server_info = init_result.get("serverInfo");
-    let server = ServerIdentity {
-        name: server_info
-            .and_then(|s| s.get("name"))
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_string(),
-        version: server_info
-            .and_then(|s| s.get("version"))
-            .and_then(Value::as_str)
-            .unwrap_or("0.0.0")
-            .to_string(),
-        protocol_version: init_result
-            .get("protocolVersion")
-            .and_then(Value::as_str)
-            .unwrap_or(PROTOCOL_VERSION)
-            .to_string(),
-    };
+    let server = parse_server_identity(&init_result);
     let capabilities = init_result.get("capabilities");
 
     send_notification(writer, "notifications/initialized", timeout).await?;
 
     let tools_start = Instant::now();
     let tool_values =
-        fetch_paginated_list(reader, writer, &mut next_id, "tools/list", "tools", timeout).await?;
+        fetch_paginated_list(reader, writer, next_id, "tools/list", "tools", timeout).await?;
     let tools_list_ms = u64::try_from(tools_start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let tools = tool_values.iter().filter_map(parse_tool_contract).collect();
 
@@ -324,7 +373,7 @@ where
         fetch_paginated_list(
             reader,
             writer,
-            &mut next_id,
+            next_id,
             "resources/list",
             "resources",
             timeout,
@@ -338,18 +387,11 @@ where
     };
 
     let prompts = if capabilities.and_then(|c| c.get("prompts")).is_some() {
-        fetch_paginated_list(
-            reader,
-            writer,
-            &mut next_id,
-            "prompts/list",
-            "prompts",
-            timeout,
-        )
-        .await?
-        .iter()
-        .filter_map(parse_prompt_contract)
-        .collect()
+        fetch_paginated_list(reader, writer, next_id, "prompts/list", "prompts", timeout)
+            .await?
+            .iter()
+            .filter_map(parse_prompt_contract)
+            .collect()
     } else {
         Vec::new()
     };
@@ -473,26 +515,9 @@ where
                 continue;
             }
             let msg: Value = serde_json::from_slice(trimmed)?;
-            if msg.get("id").and_then(Value::as_i64) != Some(id) {
-                continue;
+            if let Some(outcome) = extract_jsonrpc_result(&msg, id, method)? {
+                return Ok(outcome);
             }
-            if let Some(err) = msg.get("error") {
-                let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32000);
-                if code == METHOD_NOT_FOUND && method != "initialize" {
-                    return Ok(None);
-                }
-                let message = err
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown JSON-RPC error")
-                    .to_string();
-                return Err(TransportError::RpcError {
-                    method,
-                    code,
-                    message,
-                });
-            }
-            return Ok(Some(msg.get("result").cloned().unwrap_or(Value::Null)));
         }
     })
     .await
@@ -539,89 +564,6 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
     }
 }
 
-fn parse_tool_contract(value: &Value) -> Option<ToolContract> {
-    let name = value.get("name")?.as_str()?.to_string();
-    let description = value
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let input_schema = value
-        .get("inputSchema")
-        .or_else(|| value.get("input_schema"))
-        .cloned()
-        .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
-    let output_schema = value
-        .get("outputSchema")
-        .or_else(|| value.get("output_schema"))
-        .filter(|v| !v.is_null())
-        .cloned();
-    let annotations = value.get("annotations").and_then(|v| {
-        if v.is_null() {
-            None
-        } else {
-            serde_json::from_value::<ToolAnnotations>(v.clone()).ok()
-        }
-    });
-
-    Some(ToolContract {
-        name,
-        description,
-        input_schema,
-        output_schema,
-        annotations,
-    })
-}
-
-fn parse_resource_contract(value: &Value) -> Option<ResourceContract> {
-    let uri = value.get("uri")?.as_str()?.to_string();
-    let name = value
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or(&uri)
-        .to_string();
-    let description = value
-        .get("description")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let mime_type = value
-        .get("mimeType")
-        .or_else(|| value.get("mime_type"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-
-    Some(ResourceContract {
-        uri,
-        name,
-        description,
-        mime_type,
-    })
-}
-
-fn parse_prompt_contract(value: &Value) -> Option<PromptContract> {
-    let name = value.get("name")?.as_str()?.to_string();
-    let description = value
-        .get("description")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let required_arguments = value
-        .get("arguments")
-        .and_then(Value::as_array)
-        .map(|args| {
-            args.iter()
-                .filter(|arg| arg.get("required").and_then(Value::as_bool) == Some(true))
-                .filter_map(|arg| arg.get("name").and_then(Value::as_str).map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    Some(PromptContract {
-        name,
-        description,
-        required_arguments,
-    })
-}
-
 fn format_redacted_command(command: &str, args: &[String]) -> String {
     let redacted = redact_argv(args);
     if redacted.is_empty() {
@@ -631,7 +573,7 @@ fn format_redacted_command(command: &str, args: &[String]) -> String {
     }
 }
 
-fn attach_stderr(err: TransportError, stderr: Option<&str>) -> TransportError {
+pub(crate) fn attach_stderr(err: TransportError, stderr: Option<&str>) -> TransportError {
     let Some(text) = stderr else {
         return err;
     };
@@ -729,34 +671,6 @@ fn is_header_flag(flag: &str) -> bool {
 fn is_sensitive_flag(flag: &str) -> bool {
     let lower = flag.trim_start_matches('-').to_ascii_lowercase();
     SENSITIVE_KEYS.iter().any(|key| lower.contains(key))
-}
-
-fn redact_header_value(raw: &str) -> String {
-    let Some((name, val)) = raw.split_once(':') else {
-        return raw.to_string();
-    };
-    let header_name = name.trim().to_ascii_lowercase();
-    let trimmed_val = val.trim().to_ascii_lowercase();
-    let sensitive = SENSITIVE_HEADERS.contains(&header_name.as_str())
-        || trimmed_val.starts_with("bearer ")
-        || trimmed_val.starts_with("basic ");
-    if sensitive {
-        format!("{}: [REDACTED]", name.trim())
-    } else {
-        raw.to_string()
-    }
-}
-
-fn redact_url_credentials(raw: &str) -> String {
-    let Some((scheme, rest)) = raw.split_once("://") else {
-        return raw.to_string();
-    };
-    let boundary = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, suffix) = rest.split_at(boundary);
-    let Some((_creds, host)) = authority.rsplit_once('@') else {
-        return raw.to_string();
-    };
-    format!("{scheme}://[REDACTED]@{host}{suffix}")
 }
 
 #[cfg(test)]

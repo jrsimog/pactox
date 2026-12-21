@@ -1,17 +1,24 @@
 //! Transport boundary for `pactox`.
 //!
-//! Provides live `stdio` MCP contract capture, Streamable HTTP configuration,
-//! credential redaction, and safe read-only smoke tool filtering isolated from
+//! Provides live `stdio` and Streamable HTTP/SSE MCP contract capture,
+//! credential redaction, and safe read-only smoke execution isolated from
 //! `pactox-core`.
 
 pub mod error;
 pub mod http;
+mod protocol;
 pub mod smoke;
 pub mod stdio;
 
 pub use error::TransportError;
-pub use http::HttpConfig;
-pub use smoke::select_safe_smoke_tools;
+pub use http::{
+    HttpConfig, capture_http_snapshot, capture_http_snapshot_async, parse_http_header,
+    validate_http_url,
+};
+pub use smoke::{
+    SmokeReport, SmokeStatus, SmokeToolResult, build_safe_smoke_arguments, run_http_smoke,
+    run_http_smoke_async, run_stdio_smoke, run_stdio_smoke_async, select_safe_smoke_tools,
+};
 pub use stdio::{
     CaptureOutcome, CaptureTiming, StdioConfig, capture_stdio_snapshot,
     capture_stdio_snapshot_async, parse_stdio_command, redact_argv,
