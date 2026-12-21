@@ -67,6 +67,14 @@ inputs:
     description: 'Optional file path to write SARIF 2.1.0 results for GitHub Code Scanning.'
     required: false
     default: 'pactox.sarif'
+  comment:
+    description: 'Set to true to post or update a single sanitized sticky PR comment (requires pull-requests: write).'
+    required: false
+    default: 'false'
+  github-token:
+    description: 'Token used when comment is enabled.'
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   sarif-file:
@@ -250,3 +258,40 @@ runs:
           cat "${SUMMARY_FILE}" >> "${GITHUB_STEP_SUMMARY}"
         fi
         exit "${RC}"
+
+    - name: Post or update sticky PR comment
+      if: always() && inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        SUMMARY_FILE="${RUNNER_TEMP}/pactox-summary.md"
+        if [ ! -f "${SUMMARY_FILE}" ]; then
+          exit 0
+        fi
+        MARKER="<!-- pactox-sticky-comment -->"
+        BODY_FILE="${RUNNER_TEMP}/pactox-comment.md"
+        {
+          printf '%s\n' "${MARKER}"
+          cat "${SUMMARY_FILE}"
+        } > "${BODY_FILE}"
+        EXISTING_ID="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+          --jq ".[] | select((.user.type // \"\") == \"Bot\" and ((.body // \"\") | contains(\"${MARKER}\"))) | .id" | head -n 1 || true)"
+        if [ -n "${EXISTING_ID}" ]; then
+          API_METHOD="PATCH"
+          API_ENDPOINT="repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}"
+        else
+          API_METHOD="POST"
+          API_ENDPOINT="repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments"
+        fi
+        if ! ERR_MSG="$(gh api --method "${API_METHOD}" "${API_ENDPOINT}" -F body="@${BODY_FILE}" 2>&1 >/dev/null)"; then
+          if printf '%s' "${ERR_MSG}" | grep -qE 'HTTP 403|Resource not accessible by integration'; then
+            echo "::warning::Skipping sticky PR comment (${API_METHOD}) because token lacks pull-requests: write permission."
+            exit 0
+          fi
+          printf '%s\n' "${ERR_MSG}" >&2
+          exit 1
+        fi

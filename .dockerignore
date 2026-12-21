@@ -1,0 +1,8 @@
+.git
+.github
+target
+docs
+packaging
+*.sarif
+mcp.lock.json
+.pactox.toml
