@@ -8,7 +8,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/pactox-core"
+readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

@@ -7,6 +7,34 @@ use anyhow::{Context, Result, bail};
 use pactox_core::{Provider, Severity};
 use serde::Deserialize;
 
+pub(crate) const STARTER_CONFIG: &str = r#"lockfile = "mcp.lock.json"
+spec_version = "2026-07-28"
+
+[compat]
+providers = ["claude", "gemini", "openai", "cursor", "vscode"]
+fail_on_warning = false
+
+[tokens]
+max_total = 4000
+max_delta = 300
+warn_per_tool = 350
+
+[security]
+unicode_scan = true
+ansi_scan = true
+annotation_audit = true
+fail_on = "high"
+
+[diff]
+fail_on_breaking = true
+detect_description_drift = true
+baseline_mode = false
+
+[smoke]
+timeout_seconds = 10
+read_only_only = true
+"#;
+
 /// Top-level `.pactox.toml` configuration model.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -180,8 +208,7 @@ mod tests {
 
     #[test]
     fn parses_example_config_template() {
-        let template = include_str!("../../../.pactox.example.toml");
-        let cfg: PactoxConfig = toml::from_str(template).unwrap();
+        let cfg: PactoxConfig = toml::from_str(STARTER_CONFIG).unwrap();
         assert_eq!(cfg.lockfile, "mcp.lock.json");
         assert_eq!(cfg.tokens.max_total, 4000);
         assert_eq!(cfg.tokens.max_delta, 300);
@@ -189,6 +216,15 @@ mod tests {
         assert_eq!(cfg.security.fail_on, Severity::High);
         assert!(cfg.smoke.read_only_only);
         assert!(!cfg.compat.providers.contains(&Provider::OpenAiStrict));
+    }
+
+    #[test]
+    fn starter_config_matches_workspace_example_when_present() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.pactox.example.toml");
+        if path.exists() {
+            let on_disk = fs::read_to_string(path).unwrap();
+            assert_eq!(on_disk, STARTER_CONFIG);
+        }
     }
 
     #[test]

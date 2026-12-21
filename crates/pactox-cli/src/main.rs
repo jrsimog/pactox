@@ -523,8 +523,7 @@ fn handle_init(config: &Path, github_workflow: bool, workflow_path: &Path) -> Re
         if config.exists() {
             bail!("configuration file already exists: {}", config.display());
         }
-        let template = include_str!("../../../.pactox.example.toml");
-        write_report_file(config, template)?;
+        write_report_file(config, crate::config::STARTER_CONFIG)?;
         println!("Initialized {}", config.display());
         println!();
         println!("Next steps:");
@@ -538,8 +537,7 @@ fn handle_init(config: &Path, github_workflow: bool, workflow_path: &Path) -> Re
 
     let mut wrote_any = false;
     if !config.exists() {
-        let template = include_str!("../../../.pactox.example.toml");
-        write_report_file(config, template)?;
+        write_report_file(config, crate::config::STARTER_CONFIG)?;
         println!("Initialized {}", config.display());
         wrote_any = true;
     } else {
