@@ -272,7 +272,7 @@ fn init_github_workflow_creates_config_and_workflow() {
     assert!(cfg.exists());
     assert!(wf.exists());
     let wf_text = fs::read_to_string(&wf).unwrap();
-    assert!(wf_text.contains("uses: jrsimog/pactox@v0.1.0"));
+    assert!(wf_text.contains("uses: jrsimog/pactox@v0.2.0"));
     assert!(wf_text.contains("stdio:"));
 }
 
