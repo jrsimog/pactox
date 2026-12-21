@@ -1,14 +1,18 @@
 <div align="center">
 
+<p align="center">
+  <img src="docs/assets/logo.png" alt="pactox logo" width="220" />
+</p>
+
 # pactox
 
 **Prove your MCP contract before you ship.**
 
-All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdio` capture, contract lockfiles, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, anti-rug-pull security checks, and SARIF 2.1.0 CI gates in a single static binary.
+All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdio` and Streamable HTTP/SSE capture (with legacy HTTP+SSE fallback), live read-only `smoke --execute`, canonical contract lockfiles, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, anti-rug-pull security checks, sanitized sticky PR comments, and SARIF 2.1.0 CI gates in a single static binary.
 
 [![CI](https://github.com/jrsimog/pactox/actions/workflows/ci.yml/badge.svg)](https://github.com/jrsimog/pactox/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jrsimog/pactox?include_prereleases&sort=semver)](https://github.com/jrsimog/pactox/releases)
-[![Docs](https://img.shields.io/badge/docs-github%20pages-38bdf8.svg)](https://jrsimog.github.io/pactox/)
+[![Docs](https://img.shields.io/badge/docs-github%20pages-cc5028.svg)](https://jrsimog.github.io/pactox/)
 [![Rust MSRV](https://img.shields.io/badge/MSRV-1.95%20%7C%20Edition%202024-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](./LICENSE-MIT)
 [![Security Policy](https://img.shields.io/badge/unsafe-forbid-success.svg)](./Cargo.toml)
@@ -28,6 +32,8 @@ Zero hosted backend, zero JSON boilerplate, zero config required to start.
 
 ```bash
 pactox check --stdio "./target/release/my-mcp-server mcp"
+# or against a remote Streamable HTTP / legacy SSE endpoint
+pactox check --http https://mcp.example.com/mcp -H "Authorization: Bearer $TOKEN"
 ```
 
 ### Step 2: Generate config and GitHub Action in one command
@@ -52,12 +58,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: jrsimog/pactox@v0.1.0
+      - uses: jrsimog/pactox@v0.2.0
         with:
           stdio: './target/release/my-mcp-server mcp'
 ```
 
 Want GitHub Code Scanning alerts too? Add `permissions: { contents: read, security-events: write }` and `github/codeql-action/upload-sarif@v4` pointing to `pactox.sarif` (generated automatically).
+
+The Action also supports `http` and `headers` for remote MCP endpoints, plus `comment: 'true'` (with `pull-requests: write`) to maintain a single sanitized sticky comment per pull request.
 
 ### Install Locally
 
@@ -66,6 +74,14 @@ Download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS
 ```bash
 cargo install --git https://github.com/jrsimog/pactox --bin pactox
 ```
+
+You can also build the minimal distroless container image locally (multi-arch `ghcr.io/jrsimog/pactox` images are published automatically on `v*` tags via [`.github/workflows/docker.yml`](./.github/workflows/docker.yml)):
+
+```bash
+docker build -t pactox .
+```
+
+The repository also ships `[package.metadata.binstall]` metadata for `cargo-binstall` and a Homebrew formula template in [`packaging/homebrew/pactox.rb`](./packaging/homebrew/pactox.rb).
 
 ---
 
@@ -78,7 +94,9 @@ Start with defaults, then tailor only the controls your team cares about. Every 
 | Input | Default | Description |
 | :--- | :--- | :--- |
 | `stdio` | `""` | Live MCP server command launched over `stdio` (recommended) |
-| `input` | `""` | Existing contract snapshot JSON (alternative to `stdio`) |
+| `input` | `""` | Existing contract snapshot JSON (alternative to `stdio`/`http`) |
+| `http` | `""` | Streamable HTTP or legacy SSE MCP endpoint URL (alternative to `stdio`/`input`) |
+| `headers` | `""` | Newline-separated HTTP headers in `Name: Value` format for `http` mode |
 | `baseline` | `""` | Explicit lockfile path for diffs and token deltas |
 | `auto-baseline` | `true` | Automatically diff against `mcp.lock.json` when present |
 | `baseline-mode` | `""` | Set `'true'` to only fail on newly introduced compat/security issues |
@@ -86,10 +104,12 @@ Start with defaults, then tailor only the controls your team cares about. Every 
 | `fail-on` | `high` | Minimum security/annotation severity failing CI: `info`, `low`, `medium`, `high`, `critical` |
 | `max-tokens` | `4000` | Maximum total catalog tokens per LLM turn |
 | `max-delta` | `300` | Maximum token increase allowed per PR |
-| `timeout` | `15` | Per-request timeout in seconds for live `stdio` capture |
+| `timeout` | `15` | Per-request timeout in seconds for live `stdio` or `http` capture |
 | `config` | `.pactox.toml` | Custom path to a TOML config file |
 | `sarif-output` | `pactox.sarif` | Output path for the generated SARIF 2.1.0 report |
-| `version` | `auto` | Release tag matching the pinned action ref (or `latest` if not a `v*` tag) |
+| `comment` | `false` | Set `'true'` to post or update a single sanitized sticky PR comment (requires `pull-requests: write`) |
+| `github-token` | `github.token` | Token used when `comment` is enabled |
+| `version` | `auto` | Uses the pinned `v*` tag, resolves the version from `Cargo.toml` when pinned to a commit SHA, or falls back to `latest` |
 
 ### Option B: Versioned `.pactox.toml`
 
@@ -182,7 +202,7 @@ Standalone `@mentions` are wrapped in inline code ticks, HTML angle brackets are
 
 ```mermaid
 flowchart LR
-    A["MCP Server (live stdio or snapshot JSON)"] --> B["pactox-transport (timeouts, bounded lines, redaction)"]
+    A["MCP Server (live stdio, HTTP/SSE, or JSON)"] --> B["pactox-transport (timeouts, bounded framing, redaction, SSRF guard)"]
     C["mcp.lock.json (baseline SHA-256)"] --> D["pactox-core (pure Rust, zero I/O)"]
     B --> D
     D --> E["diff + SemVer"]
@@ -191,7 +211,7 @@ flowchart LR
     D --> H["security + annotations"]
     E & F & G & H --> I["Scorecard & Reports"]
     I --> J["Terminal / Exit Codes"]
-    I --> K["GitHub Step Summary"]
+    I --> K["GitHub Step Summary / Sticky PR Comment"]
     I --> L["SARIF 2.1.0 Code Scanning"]
 ```
 
@@ -213,13 +233,16 @@ flowchart TD
 pactox/
 ├── Cargo.toml                  # Rust 2024 workspace, MSRV 1.95, strict lints
 ├── action.yml                  # Composite GitHub Action (Marketplace-ready)
+├── Dockerfile                  # Minimal distroless container image
+├── SECURITY.md                 # Vulnerability disclosure policy
 ├── deny.toml                   # Cargo Deny supply-chain policy
 ├── crates/
 │   ├── pactox-core/            # Pure domain logic: model, diff, compat, tokens, security, score, report
-│   ├── pactox-transport/       # Live stdio MCP client, credential redaction, safe smoke filter
+│   ├── pactox-transport/       # Live stdio, Streamable HTTP/SSE, credential redaction, read-only smoke execution
 │   └── pactox-cli/             # Thin clap binary (`pactox`) with .pactox.toml loader and CI exit codes
+├── packaging/homebrew/         # Homebrew formula template and SHA-256 renderer script
 ├── docs/                       # Static landing page for GitHub Pages
-└── .github/workflows/          # ci.yml (3-OS), release.yml (5 targets + SLSA), pages.yml, bench.yml
+└── .github/workflows/          # ci.yml (3-OS), release.yml (5 targets + SLSA), docker.yml, pages.yml, bench.yml
 ```
 
 ---
@@ -274,11 +297,11 @@ Every rule maps to a verifiable protocol requirement, provider validator restric
 | Command | Purpose |
 | :--- | :--- |
 | `pactox init [--github-workflow] [--config <file>]` | Write `.pactox.toml` and optional `.github/workflows/pactox.yml` |
-| `pactox snapshot --stdio <cmd> \| --input <file> [--output <file>]` | Canonicalize snapshot JSON and print SHA-256 digest |
-| `pactox diff [--base <file>] --head <file> \| --head-stdio <cmd>` | Diff two contracts and infer SemVer bump |
-| `pactox compat --stdio <cmd> \| --input <file> [--providers <list>]` | Validate schemas against configured provider profiles |
-| `pactox check --stdio <cmd> \| --input <file> [--baseline <file>] [--baseline-mode] [--sarif-out <file>] [--markdown-out <file>]` | Full audit, scorecard, and formatted report |
-| `pactox smoke --stdio <cmd> \| --input <file>` | List tools eligible for read-only smoke execution |
+| `pactox snapshot --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--output <file>]` | Canonicalize snapshot JSON and print SHA-256 digest |
+| `pactox diff [--base <file>] --head <file> \| --head-stdio <cmd> \| --head-http <url> [-H <Name: Value>]` | Diff two contracts and infer SemVer bump |
+| `pactox compat --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--providers <list>]` | Validate schemas against configured provider profiles |
+| `pactox check --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--baseline <file>] [--baseline-mode] [--sarif-out <file>] [--markdown-out <file>]` | Full audit, scorecard, and formatted report |
+| `pactox smoke --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--execute] [--format terminal\|json]` | List tools eligible for read-only smoke execution, or invoke them live with schema `const`/`default` values when `--execute` is set |
 | `pactox explain <RULE_ID>` | Print rationale and remediation for a rule |
 
 All reporting commands support `--format terminal|markdown|json|sarif`. `pactox diff --format json` includes `semver_bump` and structured `changes` alongside `scorecard`, `tokens`, and `findings`. The composite GitHub Action runs on Linux, macOS, and Windows runners.
@@ -300,19 +323,20 @@ All reporting commands support `--format terminal|markdown|json|sarif`. `pactox 
 
 - **100% offline by default:** Zero telemetry, zero external API calls, and zero hosted backend required.
 - **Strict Rust safety:** Workspace enforces `unsafe_code = "forbid"`, `unwrap_used = "deny"`, `expect_used = "deny"`, `dbg_macro = "deny"`, and `missing_docs = "warn"`.
-- **Bounded `stdio` framing:** Lines capped at 16 MiB, pagination capped at 100 pages, concurrent `stderr` drain, and `kill_on_drop(true)` subprocess cleanup.
-- **Credential redaction:** `pactox-transport::redact_argv` masks sensitive flag values, header values (`Authorization`, `X-API-Key`, `Cookie`, etc.), and URL authority credentials while preserving `@` in paths and queries.
-- **Safe smoke defaults:** Only tools explicitly marked `readOnlyHint: true` are selected by default.
+- **Bounded `stdio` and HTTP/SSE transport:** Lines and response bodies capped at 16 MiB, pagination capped at 100 pages, per-operation timeouts, concurrent `stderr` drain, `kill_on_drop(true)` subprocess cleanup, HTTP redirects disabled (`Policy::none()`), and strict same-origin validation on legacy SSE `endpoint` events.
+- **Credential redaction:** `pactox-transport::redact_argv` masks sensitive flag values, header values (`Authorization`, `X-API-Key`, `Cookie`, etc.), and URL authority credentials while preserving `@` in paths and queries. HTTP transport errors strip URLs with `reqwest::Error::without_url()`.
+- **Safe smoke defaults:** Only tools explicitly marked `readOnlyHint: true` are selected by default, and `--execute` only calls tools whose required parameters provide `const` or `default` values in the schema.
 - **Report sanitization:** Markdown summaries neutralize standalone `@mentions`, HTML angle brackets, and table delimiters without invisible Unicode characters.
+- **Vulnerability reporting:** See [`SECURITY.md`](./SECURITY.md) for disclosure instructions and supported versions.
 
 ---
 
 ## Roadmap
 
-- **v0.1.0 (Current release):** Modular Rust 2024 workspace, live `stdio` MCP capture with pagination and timeouts, `pactox init --github-workflow` onboarding, `.pactox.toml` configuration loading, canonical `mcp.lock.json` hashing, recursive `diff` + SemVer (including JSON `semver_bump`/`changes`), multi-LLM compat matrix with opt-in `openai-strict`, token budgets with `warn_per_tool`, Unicode/ANSI/`ToolAnnotations` scanner across all surfaces, Terminal/Markdown/JSON/SARIF 2.1.0 with `driver.rules`, Criterion benchmarks (`bench.yml`), cross-OS GitHub Action (`action.yml` with ref pinning), multi-OS CI, release pipeline (5 targets + `SHA256SUMS` + SLSA provenance), and GitHub Pages.
-- **v0.2.0:** Streamable HTTP and SSE live capture, live read-only `smoke` execution, and GitHub Developer Program showcase.
-- **v0.3.0:** `crates.io` + `cargo binstall`, Homebrew tap, minimal GHCR image, sticky PR comments, and optional BYOK semantic collision crate (`pactox-ai`).
-- **v0.4.0:** Optional serverless GitHub App (Cloudflare Workers Rust/WASM) for 1-click installation if demand warrants it.
+- **v0.1.0:** Modular Rust 2024 workspace, live `stdio` MCP capture with pagination and timeouts, `pactox init --github-workflow` onboarding, `.pactox.toml` configuration loading, canonical `mcp.lock.json` hashing, recursive `diff` + SemVer (including JSON `semver_bump`/`changes`), multi-LLM compat matrix with opt-in `openai-strict`, token budgets with `warn_per_tool`, Unicode/ANSI/`ToolAnnotations` scanner across all surfaces, Terminal/Markdown/JSON/SARIF 2.1.0 with `driver.rules`, Criterion benchmarks (`bench.yml`), cross-OS GitHub Action (`action.yml`), multi-OS CI, release pipeline (5 targets + `SHA256SUMS` + SLSA provenance), and GitHub Pages.
+- **v0.2.0 (Current release):** Streamable HTTP and legacy HTTP+SSE live capture (with redirect blocking and same-origin SSE validation), live read-only `smoke --execute`, `Cargo.toml`-based version resolution for SHA-pinned Actions, sanitized sticky PR comments, minimal distroless GHCR image (`Dockerfile` + `.github/workflows/docker.yml`), Homebrew formula packaging (`packaging/homebrew/`), `SECURITY.md`, full Apache-2.0 text, and `crates.io` / `cargo-binstall` metadata.
+- **Distribution & Ecosystem:** Publish to `crates.io` + `cargo binstall`, enable GitHub Marketplace listing, create `jrsimog/homebrew-tap`, register in GitHub Developer Program, and build optional BYOK semantic collision crate (`pactox-ai`).
+- **Future:** Optional serverless GitHub App (Cloudflare Workers Rust/WASM) for 1-click installation if demand warrants it.
 
 ---
 

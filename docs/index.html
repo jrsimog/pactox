@@ -1,171 +1,1126 @@
 <!DOCTYPE html>
+<!--
+  PACTOX Documentation & Landing Page
+  Dual-licensed under MIT OR Apache-2.0
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>pactox - Prove your MCP contract before you ship</title>
-  <meta name="description" content="All-in-one Rust auditor for Model Context Protocol (MCP) contracts, multi-LLM JSON Schema compatibility, token budgets, and surface security.">
-  <style>
-    :root {
-      --bg: #0b0f19;
-      --surface: #121826;
-      --border: #232d45;
-      --text: #eef2ff;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.14);
-      --ok: #34d399;
-      --warn: #fbbf24;
+  <title>pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action</title>
+  <meta name="description" content="Offline Rust 2024 auditor for MCP servers: live stdio and Streamable HTTP/SSE capture, read-only smoke execution, breaking-change diffs, multi-LLM schema checks, PR token budgets, sticky PR comments, and SARIF 2.1.0 CI gates.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="author" content="José Simó (jrsimog)">
+  <meta name="theme-color" content="#0c161a">
+  <link rel="canonical" href="https://jrsimog.github.io/pactox/">
+  <meta property="og:site_name" content="pactox">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action">
+  <meta property="og:description" content="Single static Rust binary for MCP live stdio and HTTP/SSE capture, contract diffs, multi-LLM schema compatibility, PR token budgets, surface security, sticky PR comments, and SARIF 2.1.0 CI gates.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://jrsimog.github.io/pactox/">
+  <meta property="og:image" content="https://jrsimog.github.io/pactox/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="PACTOX offline Rust MCP contract auditor with 17 deterministic rules, live stdio capture, and SARIF 2.1.0 CI gates">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action">
+  <meta name="twitter:description" content="Offline Rust 2024 auditor for MCP servers: live stdio and Streamable HTTP/SSE capture, read-only smoke execution, breaking-change diffs, multi-LLM schema checks, PR token budgets, and SARIF 2.1.0 CI gates.">
+  <meta name="twitter:image" content="https://jrsimog.github.io/pactox/assets/og-card.png">
+  <meta name="twitter:image:alt" content="PACTOX offline Rust MCP contract auditor with 17 deterministic rules, live stdio capture, and SARIF 2.1.0 CI gates">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+  <link rel="preload" href="assets/fonts/beiruti-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/mozilla-text-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" as="image" type="image/webp" imagesrcset="assets/fox-banner-200.webp 184w, assets/fox-banner-400.webp 367w" imagesizes="(max-width: 1023px) 152px, 11vw" fetchpriority="high">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "pactox",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS, Windows",
+        "softwareVersion": "0.2.0",
+        "programmingLanguage": "Rust",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "license": "https://github.com/jrsimog/pactox/blob/main/LICENSE-MIT",
+        "url": "https://jrsimog.github.io/pactox/",
+        "codeRepository": "https://github.com/jrsimog/pactox",
+        "downloadUrl": "https://github.com/jrsimog/pactox/releases/tag/v0.2.0",
+        "image": "https://jrsimog.github.io/pactox/assets/og-card.png",
+        "description": "Offline Rust 2024 auditor for Model Context Protocol (MCP) servers featuring live stdio and Streamable HTTP/SSE capture, read-only smoke execution, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, anti-rug-pull security scans, sanitized sticky PR comments, and SARIF 2.1.0 CI gates.",
+        "featureList": [
+          "17 deterministic contract, compatibility, token, security, and annotation rules",
+          "Live stdio and Streamable HTTP/SSE capture with legacy SSE fallback, 16 MiB framing cap, redirect blocking, and same-origin checks",
+          "Safe live read-only smoke execution using schema const and default values",
+          "Canonical SHA-256 mcp.lock.json contract snapshots and breaking-change diffs",
+          "Multi-LLM schema checks for Claude, Gemini, OpenAI, Cursor, and VS Code",
+          "PR token budget ceilings and delta gates",
+          "Invisible Unicode smuggling, ANSI escape, and description drift detection",
+          "SARIF 2.1.0 output, sanitized GitHub Step Summaries, and opt-in sticky PR comments",
+          "Static binaries with SHA256SUMS and SLSA provenance, distroless Docker image, Homebrew formula, and binstall metadata"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Does pactox require a hosted server or API key?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Everything runs offline inside one static Rust binary on your machine or GitHub Actions runner. Zero telemetry, zero accounts, and zero recurring infrastructure cost."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does pactox keep live stdio and HTTP/SSE capture safe when run in CI?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Live capture only invokes initialize and read-only listing calls (tools/list, resources/list, prompts/list). Frames and response bodies are capped at 16 MiB, pagination at 100 pages, per-operation timeouts terminate stalled processes via kill_on_drop(true), HTTP redirects are disabled, legacy SSE endpoints must match origin, credentials are redacted, and smoke --execute only invokes readOnlyHint: true tools whose required parameters have schema const or default values."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does version: auto work when pinning the Action to a commit SHA?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "In v0.1.0, version: auto only checked whether github.action_ref started with v, so SHA pins required setting version: v0.1.0 explicitly. Starting in v0.2.0, version: auto also reads the workspace version from the pinned Action's Cargo.toml before falling back to latest."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I adopt pactox gradually on an existing MCP server with legacy warnings?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Enable baseline_mode = true in .pactox.toml (or pass baseline-mode: 'true' in the Action) so CI ignores pre-existing compatibility and security findings captured in mcp.lock.json and only fails on newly introduced issues."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script>
+    if (location.hostname !== "127.0.0.1" && location.hostname !== "localhost") {
+      var s = document.createElement("script");
+      s.async = true;
+      s.src = "https://www.googletagmanager.com/gtag/js?id=G-MQ7TQ4LDRV";
+      document.head.appendChild(s);
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){ dataLayer.push(arguments); }
+      window.gtag = gtag;
+      gtag("js", new Date());
+      gtag("config", "G-MQ7TQ4LDRV");
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.6;
-    }
-    main { max-width: 960px; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
-    header { text-align: center; padding: 2rem 0 3rem; }
-    .pill {
-      display: inline-block;
-      padding: 0.25rem 0.8rem;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      font-size: 0.85rem;
-      font-weight: 600;
-      border: 1px solid rgba(56, 189, 248, 0.35);
-    }
-    h1 { font-size: clamp(2.4rem, 5vw, 3.6rem); margin: 1rem 0 0.75rem; letter-spacing: -0.03em; }
-    .subtitle { max-width: 680px; margin: 0 auto 1.75rem; color: var(--muted); font-size: 1.12rem; }
-    .actions { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
-    .btn {
-      padding: 0.65rem 1.25rem;
-      border-radius: 0.5rem;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 0.95rem;
-      border: 1px solid var(--border);
-      color: var(--text);
-      background: var(--surface);
-    }
-    .btn.primary { background: var(--accent); color: #04101d; border-color: transparent; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 1rem;
-      margin: 2.5rem 0;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 0.75rem;
-      padding: 1.25rem;
-    }
-    .card h2 { margin: 0 0 0.4rem; font-size: 1.05rem; color: var(--accent); }
-    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
-    pre {
-      background: #070a12;
-      border: 1px solid var(--border);
-      border-radius: 0.75rem;
-      padding: 1.15rem 1.25rem;
-      overflow-x: auto;
-      font-size: 0.88rem;
-      line-height: 1.5;
-    }
-    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-    .ok { color: var(--ok); }
-    .warn { color: var(--warn); }
-    section { margin-top: 3rem; }
-    footer {
-      margin-top: 4rem;
-      padding-top: 1.5rem;
-      border-top: 1px solid var(--border);
-      text-align: center;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-    footer a { color: var(--accent); text-decoration: none; }
-  </style>
+  </script>
 </head>
 <body>
-  <main>
-    <header>
-      <span class="pill">Rust 2024 · Offline-First · Zero Server Cost</span>
-      <h1>pactox</h1>
-      <p class="subtitle">
-        The <code>oasdiff</code> + <code>buf</code> for Model Context Protocol (MCP) servers.
-        One static Rust binary for contract diffs, multi-LLM JSON Schema compatibility,
-        token budgets, surface security, and SARIF 2.1.0 CI gates.
-      </p>
-      <div class="actions">
-        <a class="btn primary" href="https://github.com/jrsimog/pactox">View on GitHub</a>
-        <a class="btn" href="#quickstart">Quick Start</a>
-        <a class="btn" href="#rules">Rule Catalog</a>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header id="top-nav">
+    <div class="nav-bar">
+      <div class="brand-lockup">
+        <a class="brand-home" href="#hero" aria-label="pactox home">
+          <picture>
+            <source srcset="assets/logo-128.webp" type="image/webp">
+            <img src="assets/logo-128.png" alt="" width="34" height="34">
+          </picture>
+          <span>pactox</span>
+        </a>
+        <a class="brand-ver" href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0">v0.2.0</a>
       </div>
-    </header>
 
-    <div class="grid">
-      <article class="card">
-        <h2>Contract Diff &amp; SemVer</h2>
-        <p>Canonical <code>mcp.lock.json</code> snapshots with SHA-256 digests, inputSchema/outputSchema breaking checks, and automatic SemVer bump advice.</p>
-      </article>
-      <article class="card">
-        <h2>Multi-LLM Compatibility</h2>
-        <p>Catch schemas accepted locally that break in Claude, Gemini, OpenAI strict mode, Cursor, or VS Code before merge.</p>
-      </article>
-      <article class="card">
-        <h2>Token Budget &amp; Deltas</h2>
-        <p>Measure estimated tokens per tool and per PR delta so context bloat never sneaks into every LLM turn.</p>
-      </article>
-      <article class="card">
-        <h2>Anti-Rug-Pull Security</h2>
-        <p>Detect invisible Unicode tags, variation selectors, BiDi controls, raw ANSI escapes, silent description drift, and contradictory ToolAnnotations.</p>
-      </article>
+      <nav class="nav-controls" aria-label="Primary">
+        <button
+          id="menu-toggle"
+          class="menu-toggle"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+          aria-expanded="false"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+          <span>Menu</span>
+        </button>
+
+        <div id="site-menu" class="site-menu">
+          <ul class="nav-links">
+            <li><a href="#radar">Rules</a></li>
+            <li><a href="#engines">Engines</a></li>
+            <li><a href="#benchmarks">Benchmarks</a></li>
+            <li><a href="#proof">CI Proof</a></li>
+            <li><a href="#setup">Setup</a></li>
+            <li><a href="#reference">Reference</a></li>
+            <li><a href="#faq">FAQ</a></li>
+          </ul>
+          <a class="nav-cta" href="https://github.com/jrsimog/pactox">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"></path>
+            </svg>
+            <span>GitHub</span>
+          </a>
+        </div>
+      </nav>
     </div>
+  </header>
 
-    <section id="quickstart">
-      <h2>30-Second Setup</h2>
-      <pre><code>pactox check --stdio "./target/release/my-mcp-server mcp"
+  <main id="main">
+    <section id="hero" aria-labelledby="hero-title">
+      <div class="hero-runway">
+      <div class="hero-sticky-wrap">
+        <div class="hero-depth">
+          <div class="wrap hero-screen">
+            <div class="hero-copy">
+              <div>
+                <span class="pill pill-pass">
+                  <span class="pill-dot" aria-hidden="true"></span>
+                  Rust 2024 · Offline-First · Zero Telemetry
+                </span>
+              </div>
+
+              <h1 id="hero-title" class="display-xl">
+                <span>Breakage found by CI.</span>
+                <span class="dim-line">Not by your LLM.</span>
+              </h1>
+
+              <p class="lead lead-muted-dark">
+                Contract governance for Model Context Protocol servers. One static Rust binary captures live <code>stdio</code> and Streamable HTTP/SSE catalogs, blocks breaking diffs with SemVer advice, verifies multi-LLM JSON Schema compatibility, enforces PR token budgets, scans for rug-pull metadata poisoning, and emits SARIF 2.1.0 alerts.
+              </p>
+
+              <div class="hero-facts">
+                <span>17 built-in contract &amp; security rules.</span>
+                <span class="hero-facts-muted">Serverless · MIT / Apache-2.0 · 0 server cost.</span>
+              </div>
+
+              <div class="hero-actions">
+                <a class="btn btn-primary" href="#setup">30-Second Setup</a>
+                <a class="btn btn-ghost" href="#proof">Live PR #9 Proof</a>
+                <a class="btn-link" href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0">Releases v0.2.0 →</a>
+              </div>
+
+              <div class="copy-inline">
+                <pre role="region" aria-label="Quick check CLI command" tabindex="0"><code id="cmd-hero"><span class="prompt-sigil">$ </span>pactox check --stdio "./target/release/my-mcp-server mcp"</code></pre>
+                <div class="copy-control">
+                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-hero" aria-label="Copy quick check command">
+                    <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                    <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    <span>Copy</span>
+                  </button>
+                  <span class="copy-live" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="hero-stage">
+              <div class="fox-banner-card">
+                <picture>
+                  <source
+                    type="image/webp"
+                    srcset="assets/fox-banner-200.webp 184w, assets/fox-banner-400.webp 367w"
+                    sizes="(max-width: 1023px) 152px, 11vw"
+                  >
+                  <img
+                    class="fox-banner-img"
+                    src="assets/fox-banner-400.png"
+                    alt="PACTOX fox mascot emblem in burnt orange, dark teal, and warm cream"
+                    width="184"
+                    height="200"
+                    fetchpriority="high"
+                    decoding="async"
+                  >
+                </picture>
+                <div class="fox-banner-meta">
+                  <p class="kicker kicker-accent">MCP Contract Auditor</p>
+                  <p class="fox-banner-title">PACTOX</p>
+                  <p class="fox-banner-sub">Deterministic offline contract gate compiled to one static binary across Linux, macOS, and Windows.</p>
+                  <div class="fox-banner-stats">
+                    <span class="pill pill-shield">✓ 17 Rules</span>
+                    <span class="pill">47 Tools · 26 ms</span>
+                    <span class="pill">SARIF 2.1.0</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="replay-panel" role="group" aria-label="Live CI audit replay from whatsapp-mcp-rs PR 9">
+                <div class="replay-top">
+                  <p class="replay-name">whatsapp-mcp-rs<span>PR #9 · Run 50677825174</span></p>
+                  <div class="replay-status-stack">
+                    <span class="pill pill-crit replay-fail"><span class="pill-dot" aria-hidden="true"></span>Auditing 47 tools</span>
+                    <span class="pill pill-pass replay-pass"><span class="pill-dot" aria-hidden="true"></span>Score 100/100 · Grade A</span>
+                  </div>
+                </div>
+
+                <ol class="replay-steps">
+                  <li class="replay-rail" aria-hidden="true"><span class="replay-rail-fill"></span></li>
+                  <li class="replay-step"><span class="replay-dot" aria-hidden="true"></span><span>Stdio</span></li>
+                  <li class="replay-step"><span class="replay-dot" aria-hidden="true"></span><span>Init</span></li>
+                  <li class="replay-step"><span class="replay-dot" aria-hidden="true"></span><span>47 Tools</span></li>
+                  <li class="replay-step"><span class="replay-dot" aria-hidden="true"></span><span>Audit</span></li>
+                  <li class="replay-step"><span class="replay-dot" aria-hidden="true"></span><span>Gate</span></li>
+                </ol>
+
+                <div class="replay-wave-box">
+                  <div class="replay-wave-head">
+                    <span>Audit pipeline timing · live stdio capture</span>
+                    <button type="button" id="motion-toggle" class="motion-toggle">Pause motion</button>
+                  </div>
+                  <div class="replay-wave-view">
+                    <svg class="replay-wave-track" viewBox="0 0 1200 60" preserveAspectRatio="none" aria-hidden="true">
+                      <path class="wave-ok" d="M0 42 L20 40 L40 36 L60 44 L80 34 L100 38 L120 35 L140 41 L160 33 L180 39 L200 36 L220 40 L240 34 L260 38 M320 38 L340 41 L360 35 L380 42 L400 34 L420 39 L440 37 L460 43 L480 33 L500 38 L520 36 L540 40 L560 35 L580 41 L600 42 L620 40 L640 36 L660 44 L680 34 L700 38 L720 35 L740 41 L760 33 L780 39 L800 36 L820 40 L840 34 L860 38 M920 38 L940 41 L960 35 L980 42 L1000 34 L1020 39 L1040 37 L1060 43 L1080 33 L1100 38 L1120 36 L1140 40 L1160 35 L1180 41 L1200 42"></path>
+                      <path class="wave-spike" d="M260 38 L272 22 L286 10 L298 11 L310 24 L320 38 M860 38 L872 22 L886 10 L898 11 L910 24 L920 38"></path>
+                    </svg>
+                  </div>
+                </div>
+
+                <ol class="replay-log">
+                  <li><time>0 ms</time><span>Action pinned to SHA 527209c1 · SHA256SUMS verified in 600 ms</span></li>
+                  <li><time>9 ms</time><span>MCP initialize completed over bounded stdio transport</span></li>
+                  <li><time>9 ms</time><span>tools/list enumerated 47 tools in 0 ms delta</span></li>
+                  <li><time>26 ms</time><span>Full diff, compat, token (~8,563), and security scan passed</span></li>
+                  <li><time>1 s</time><span>SARIF 2.1.0 uploaded · GitHub Code Scanning green (0 alerts)</span></li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      </div>
+
+      <div class="hero-sheet hero-sheet-bg-scale">
+        <div class="wrap">
+          <div class="triptych">
+            <article class="triptych-word">
+              <h2>Diffed.</h2>
+              <p>Every tool, nested property, enum, resource, prompt, and behavioral annotation is locked into canonical SHA-256 JSON and diffed with SemVer advice.</p>
+            </article>
+            <article class="triptych-word">
+              <h2>Audited.</h2>
+              <p>Catch Gemini <code>$ref</code> rejections, opt-in <code>openai-strict</code> mismatches, PR token bloat, invisible Unicode tags, and raw ANSI escapes offline.</p>
+            </article>
+            <article class="triptych-word">
+              <h2>Proven.</h2>
+              <p>Emit deterministic exit codes <code>0..13</code>, sanitized GitHub Step Summaries, and native SARIF 2.1.0 findings right inside Pull Request checks.</p>
+            </article>
+          </div>
+
+          <div class="hero-claim">
+            <h2>Contract governance for every MCP server.</h2>
+            <p>
+              Standard unit tests confirm your handler works locally. They miss the silent schema drift, cross-provider validator errors, prompt token creep, and metadata poisoning that break AI agents in production.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="radar" aria-labelledby="radar-title">
+      <div class="wrap">
+        <div class="radar-card">
+          <div class="radar-track">
+            <div class="radar-stage">
+              <div class="radar-ring" style="--ring-n: 17;" aria-label="17 built-in PACTOX rules arranged around the audit ring">
+                <svg class="radar-svg" viewBox="0 0 400 400" aria-hidden="true">
+                  <circle cx="200" cy="200" r="148"></circle>
+                  <circle cx="200" cy="200" r="102" opacity="0.35"></circle>
+                  <path class="radar-arc" d="M200 52a148 148 0 1 1-.01 0" pathLength="1"></path>
+                </svg>
+                <span class="radar-hand" aria-hidden="true"></span>
+                <ol class="radar-nodes">
+                  <li class="radar-node is-passed" style="--idx: 0;" data-rule-index="0" data-rule-id="PX-BRK-001" data-family="breaking" data-sev="■ Critical" data-sev-class="sev-crit" data-desc="Tool removed from tools/list"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="BRK-1 (PX-BRK-001): Tool removed from tools/list">BRK-1</button></li>
+                  <li class="radar-node is-passed" style="--idx: 1;" data-rule-index="1" data-rule-id="PX-BRK-002" data-family="breaking" data-sev="▲ High" data-sev-class="sev-high" data-desc="New required parameter added to inputSchema"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="BRK-2 (PX-BRK-002): New required parameter added to inputSchema">BRK-2</button></li>
+                  <li class="radar-node is-passed" style="--idx: 2;" data-rule-index="2" data-rule-id="PX-BRK-003" data-family="breaking" data-sev="▲ High" data-sev-class="sev-high" data-desc="Incompatible inputSchema or outputSchema change (nested properties, types, enums, constraints)"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="BRK-3 (PX-BRK-003): Incompatible inputSchema or outputSchema change">BRK-3</button></li>
+                  <li class="radar-node is-passed" style="--idx: 3;" data-rule-index="3" data-rule-id="PX-BRK-004" data-family="breaking" data-sev="▲ High" data-sev-class="sev-high" data-desc="Resource, prompt, or behavioral ToolAnnotations breaking change"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="BRK-4 (PX-BRK-004): Resource, prompt, or behavioral ToolAnnotations breaking change">BRK-4</button></li>
+                  <li class="radar-node is-passed" style="--idx: 4;" data-rule-index="4" data-rule-id="PX-CMP-001" data-family="compatibility" data-sev="▲ High" data-sev-class="sev-high" data-desc="Key listed in required missing from properties (recursive)"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CMP-1 (PX-CMP-001): Key listed in required missing from properties">CMP-1</button></li>
+                  <li class="radar-node is-passed" style="--idx: 5;" data-rule-index="5" data-rule-id="PX-CMP-002" data-family="compatibility" data-sev="▲ High" data-sev-class="sev-high" data-desc="$ref keyword unsupported by Gemini (recursive)"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CMP-2 (PX-CMP-002): $ref keyword unsupported by Gemini">CMP-2</button></li>
+                  <li class="radar-node is-passed" style="--idx: 6;" data-rule-index="6" data-rule-id="PX-CMP-003" data-family="compatibility" data-sev="▲ High" data-sev-class="sev-high" data-desc="additionalProperties conflict (Gemini rejects it; opt-in openai-strict requires false)"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CMP-3 (PX-CMP-003): additionalProperties conflict">CMP-3</button></li>
+                  <li class="radar-node is-passed" style="--idx: 7;" data-rule-index="7" data-rule-id="PX-CMP-004" data-family="compatibility" data-sev="▲ High" data-sev-class="sev-high" data-desc="Tool name outside [a-zA-Z0-9_-]{1,64}"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CMP-4 (PX-CMP-004): Tool name outside allowed pattern">CMP-4</button></li>
+                  <li class="radar-node is-passed" style="--idx: 8;" data-rule-index="8" data-rule-id="PX-CMP-005" data-family="compatibility" data-sev="▲ High" data-sev-class="sev-high" data-desc="Duplicate tool, resource, or prompt identifier in snapshot"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CMP-5 (PX-CMP-005): Duplicate tool, resource, or prompt identifier">CMP-5</button></li>
+                  <li class="radar-node is-passed" style="--idx: 9;" data-rule-index="9" data-rule-id="PX-TOK-001" data-family="tokens" data-sev="● Medium" data-sev-class="sev-med" data-desc="Total catalog token cost exceeds max_total"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="TOK-1 (PX-TOK-001): Total catalog token cost exceeds max_total">TOK-1</button></li>
+                  <li class="radar-node is-passed" style="--idx: 10;" data-rule-index="10" data-rule-id="PX-TOK-002" data-family="tokens" data-sev="● Medium" data-sev-class="sev-med" data-desc="PR token delta exceeds max_delta"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="TOK-2 (PX-TOK-002): PR token delta exceeds max_delta">TOK-2</button></li>
+                  <li class="radar-node is-passed" style="--idx: 11;" data-rule-index="11" data-rule-id="PX-TOK-003" data-family="tokens" data-sev="◆ Low" data-sev-class="sev-low" data-desc="Single tool token footprint exceeds warn_per_tool"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="TOK-3 (PX-TOK-003): Single tool token footprint exceeds warn_per_tool">TOK-3</button></li>
+                  <li class="radar-node is-passed" style="--idx: 12;" data-rule-index="12" data-rule-id="PX-SEC-001" data-family="security" data-sev="■ Critical" data-sev-class="sev-crit" data-desc="Invisible Unicode (tags, variation selectors, zero-width, BiDi) on any surface"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="SEC-1 (PX-SEC-001): Invisible Unicode smuggling on any surface">SEC-1</button></li>
+                  <li class="radar-node is-passed" style="--idx: 13;" data-rule-index="13" data-rule-id="PX-SEC-002" data-family="security" data-sev="▲ High" data-sev-class="sev-high" data-desc="Raw ANSI escape byte (0x1B) in metadata or JSON schema strings"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="SEC-2 (PX-SEC-002): Raw ANSI escape byte in metadata or schema">SEC-2</button></li>
+                  <li class="radar-node is-passed" style="--idx: 14;" data-rule-index="14" data-rule-id="PX-SEC-003" data-family="security" data-sev="● Medium" data-sev-class="sev-med" data-desc="Description text changed between snapshots (even alongside schema edits)"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="SEC-3 (PX-SEC-003): Description text changed between snapshots">SEC-3</button></li>
+                  <li class="radar-node is-passed" style="--idx: 15;" data-rule-index="15" data-rule-id="PX-ANN-001" data-family="annotations" data-sev="▲ High" data-sev-class="sev-high" data-desc="Mutating tool name marked readOnlyHint: true"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="ANN-1 (PX-ANN-001): Mutating tool name marked readOnlyHint true">ANN-1</button></li>
+                  <li class="radar-node is-passed" style="--idx: 16;" data-rule-index="16" data-rule-id="PX-ANN-002" data-family="annotations" data-sev="◆ Low" data-sev-class="sev-low" data-desc="Mutating tool name omits ToolAnnotations"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="ANN-2 (PX-ANN-002): Mutating tool name omits ToolAnnotations">ANN-2</button></li>
+                </ol>
+                <div class="radar-center">
+                  <p id="radar-center-kicker" class="radar-center-kicker">17 / 17 VERIFIED</p>
+                  <p id="radar-center-main" class="radar-center-main is-pass">ALL 17 GATES PASS</p>
+                </div>
+              </div>
+
+              <div id="radar-spotlight" class="radar-spotlight" aria-live="polite">
+                <div class="radar-spotlight-top">
+                  <code id="radar-rule-id" class="radar-rule-id">ALL 17 RULES</code>
+                  <span id="radar-rule-family" class="sev-badge sev-cat">5 families</span>
+                  <span id="radar-rule-sev" class="sev-badge sev-low">✓ Pass</span>
+                </div>
+                <p id="radar-rule-desc" class="radar-rule-desc">
+                  All 17 deterministic contract, compatibility, token, and security gates verified with 0 blocking findings.
+                </p>
+                <p id="radar-rule-cmd" class="radar-rule-cmd">$ pactox explain PX-BRK-001</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="radar-copy" id="rules">
+            <div class="radar-copy-head">
+              <span class="kicker kicker-accent">Deterministic Rule Catalog · 17 Checks</span>
+              <h2 id="radar-title" class="display-lg">17 checks on every PR. <span class="dim-line">Zero LLM guesswork.</span></h2>
+              <p class="radar-intro">Scroll or select any node on the clock to inspect every rule live. Inspect locally with <code>pactox explain &lt;RULE_ID&gt;</code>.</p>
+            </div>
+
+            <div class="radar-filter-row">
+              <div class="filter-bar" role="toolbar" aria-label="Filter rules by family">
+                <button type="button" class="filter-btn" data-rule-filter="all" aria-pressed="true">All (17)</button>
+                <button type="button" class="filter-btn" data-rule-filter="breaking" aria-pressed="false">Breaking (4)</button>
+                <button type="button" class="filter-btn" data-rule-filter="compatibility" aria-pressed="false">Compat (5)</button>
+                <button type="button" class="filter-btn" data-rule-filter="tokens" aria-pressed="false">Tokens (3)</button>
+                <button type="button" class="filter-btn" data-rule-filter="security" aria-pressed="false">Security (3)</button>
+                <button type="button" class="filter-btn" data-rule-filter="annotations" aria-pressed="false">Hints (2)</button>
+              </div>
+              <span id="rules-count" class="filter-status" role="status" aria-live="polite">Showing 17 of 17 rules</span>
+            </div>
+
+            <div class="radar-catalog-wrap" tabindex="0" role="region" aria-labelledby="radar-title">
+              <table id="rules-table" class="radar-catalog-table">
+                <caption class="sr-only">All 17 deterministic rules across 5 families</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Rule ID</th>
+                    <th scope="col">Severity</th>
+                    <th scope="col">What It Detects</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-rule-index="0" data-family="breaking"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-BRK-001</code></button></th><td data-label="Severity"><span class="sev-badge sev-crit">■ Critical</span></td><td data-label="Detects">Tool removed from <code>tools/list</code></td></tr>
+                  <tr data-rule-index="1" data-family="breaking"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-BRK-002</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">New required parameter added to <code>inputSchema</code></td></tr>
+                  <tr data-rule-index="2" data-family="breaking"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-BRK-003</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Incompatible <code>inputSchema</code> or <code>outputSchema</code> change (nested properties, types, enums, constraints)</td></tr>
+                  <tr data-rule-index="3" data-family="breaking"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-BRK-004</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Resource, prompt, or behavioral <code>ToolAnnotations</code> breaking change</td></tr>
+                  <tr data-rule-index="4" data-family="compatibility"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CMP-001</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Key listed in <code>required</code> missing from <code>properties</code> (recursive)</td></tr>
+                  <tr data-rule-index="5" data-family="compatibility"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CMP-002</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects"><code>$ref</code> keyword unsupported by Gemini (recursive)</td></tr>
+                  <tr data-rule-index="6" data-family="compatibility"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CMP-003</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects"><code>additionalProperties</code> conflict (Gemini rejects it; opt-in <code>openai-strict</code> requires <code>false</code>)</td></tr>
+                  <tr data-rule-index="7" data-family="compatibility"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CMP-004</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Tool name outside <code>[a-zA-Z0-9_-]{1,64}</code></td></tr>
+                  <tr data-rule-index="8" data-family="compatibility"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CMP-005</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Duplicate tool, resource, or prompt identifier in snapshot</td></tr>
+                  <tr data-rule-index="9" data-family="tokens"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-TOK-001</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects">Total catalog token cost exceeds <code>max_total</code></td></tr>
+                  <tr data-rule-index="10" data-family="tokens"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-TOK-002</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects">PR token delta exceeds <code>max_delta</code></td></tr>
+                  <tr data-rule-index="11" data-family="tokens"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-TOK-003</code></button></th><td data-label="Severity"><span class="sev-badge sev-low">◆ Low</span></td><td data-label="Detects">Single tool token footprint exceeds <code>warn_per_tool</code></td></tr>
+                  <tr data-rule-index="12" data-family="security"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-SEC-001</code></button></th><td data-label="Severity"><span class="sev-badge sev-crit">■ Critical</span></td><td data-label="Detects">Invisible Unicode (tags, variation selectors, zero-width, BiDi) on any surface</td></tr>
+                  <tr data-rule-index="13" data-family="security"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-SEC-002</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Raw ANSI escape byte (<code>0x1B</code>) in metadata or JSON schema strings</td></tr>
+                  <tr data-rule-index="14" data-family="security"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-SEC-003</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects">Description text changed between snapshots (even alongside schema edits)</td></tr>
+                  <tr data-rule-index="15" data-family="annotations"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-ANN-001</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Mutating tool name marked <code>readOnlyHint: true</code></td></tr>
+                  <tr data-rule-index="16" data-family="annotations"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-ANN-002</code></button></th><td data-label="Severity"><span class="sev-badge sev-low">◆ Low</span></td><td data-label="Detects">Mutating tool name omits <code>ToolAnnotations</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="engines" aria-labelledby="engines-title">
+      <div class="wrap engines-grid">
+        <div class="engines-side">
+          <span class="kicker kicker-accent">5 Integrated Engines</span>
+          <h2 id="engines-title" class="display-lg">One binary. <span class="dim-line">Five critical gates.</span></h2>
+          <p class="lead lead-muted-light">
+            Replace fragile Python and Node checks with a single audit pass covering contracts, provider schemas, token cost, rug-pull surfaces, and SARIF reporting.
+          </p>
+          <nav class="engines-index" aria-label="Audit engines">
+            <span class="engines-index-fill" aria-hidden="true"></span>
+            <a href="#eng-diff" class="is-active" style="--dot-c: var(--accent-brand);">Breaking Diff</a>
+            <a href="#eng-compat" style="--dot-c: #357ab8;">Multi-LLM Compat</a>
+            <a href="#eng-tokens" style="--dot-c: #7c52bd;">Token Budget</a>
+            <a href="#eng-sec" style="--dot-c: #c94c42;">Anti-Rug-Pull Sec</a>
+            <a href="#eng-sarif" style="--dot-c: var(--shield);">SARIF &amp; Lockfile</a>
+          </nav>
+        </div>
+
+        <div class="engines-cards">
+          <article id="eng-diff" class="engine-card" style="--dot-c: var(--accent);">
+            <header class="engine-head">
+              <span class="engine-dot" aria-hidden="true"></span>
+              <h3 class="display-md">Breaking Diff</h3>
+              <span class="engine-tag">Exit 10</span>
+            </header>
+            <div class="engine-cmd">pactox diff --base mcp.lock.json --head-stdio "./server mcp" --format json</div>
+            <p>Recursively inspects <code>inputSchema</code>, <code>outputSchema</code>, nested properties, enums, resources, prompts, and behavioral annotations, emitting machine-readable <code>semver_bump</code> guidance.</p>
+            <dl class="engine-readout">
+              <div><dt>Removed tools</dt><dd>PX-BRK-001 (critical)</dd><dd class="ro-pass">Checked</dd></div>
+              <div><dt>New required param</dt><dd>PX-BRK-002 (high)</dd><dd class="ro-pass">Checked</dd></div>
+              <div><dt>Nested schema diff</dt><dd>Types, enums, bounds</dd><dd class="ro-pass">Checked</dd></div>
+              <div><dt>SemVer inference</dt><dd>major / minor / patch</dd><dd class="ro-info">JSON</dd></div>
+            </dl>
+          </article>
+
+          <article id="eng-compat" class="engine-card" style="--dot-c: var(--focus);">
+            <header class="engine-head">
+              <span class="engine-dot" aria-hidden="true"></span>
+              <h3 class="display-md">Multi-LLM Compat</h3>
+              <span class="engine-tag">Exit 11</span>
+            </header>
+            <div class="engine-cmd">pactox compat --stdio "./server mcp" --providers claude,gemini,openai-strict</div>
+            <p>A schema accepted locally can crash tool registration inside another client. Validate all 6 provider profiles in one pass before merging.</p>
+            <dl class="engine-readout">
+              <div><dt>Required vs props</dt><dd>Recursive key check</dd><dd class="ro-pass">Pass</dd></div>
+              <div><dt>Google Gemini</dt><dd>Flags <code>$ref</code> &amp; <code>additionalProperties</code></dd><dd class="ro-warn">Strict</dd></div>
+              <div><dt>OpenAI strict mode</dt><dd>Opt-in <code>additionalProperties: false</code></dd><dd class="ro-info">Opt-in</dd></div>
+              <div><dt>Tool identifiers</dt><dd><code>[a-zA-Z0-9_-]{1,64}</code> + unique</dd><dd class="ro-pass">Pass</dd></div>
+            </dl>
+          </article>
+
+          <article id="eng-tokens" class="engine-card" style="--dot-c: var(--tok);">
+            <header class="engine-head">
+              <span class="engine-dot" aria-hidden="true"></span>
+              <h3 class="display-md">Token Budget</h3>
+              <span class="engine-tag">Exit 12</span>
+            </header>
+            <div class="engine-cmd">pactox check --stdio "./server mcp" --max-tokens 9500 --max-delta 500</div>
+            <p>Every tool description and schema ships inside every single LLM turn. Track estimated catalog cost, PR deltas, and oversized single tools before accuracy drops.</p>
+            <dl class="engine-readout">
+              <div><dt>Catalog ceiling</dt><dd><code>max_total</code> per turn</dd><dd class="ro-pass">Gated</dd></div>
+              <div><dt>PR growth cap</dt><dd><code>max_delta</code> vs baseline</dd><dd class="ro-pass">Gated</dd></div>
+              <div><dt>Per-tool footprint</dt><dd><code>warn_per_tool</code> notice</dd><dd class="ro-warn">Warn</dd></div>
+              <div><dt>Real PR #9 total</dt><dd>~8,563 tokens (+0 delta)</dd><dd class="ro-pass">Pass</dd></div>
+            </dl>
+          </article>
+
+          <article id="eng-sec" class="engine-card" style="--dot-c: var(--crit);">
+            <header class="engine-head">
+              <span class="engine-dot" aria-hidden="true"></span>
+              <h3 class="display-md">Anti-Rug-Pull Sec</h3>
+              <span class="engine-tag">Exit 13</span>
+            </header>
+            <div class="engine-cmd">pactox check --stdio "./server mcp" --baseline mcp.lock.json --fail-on high</div>
+            <p>Detects hidden prompt-injection carriers across every surface string: invisible Unicode tags, variation selectors, BiDi overrides, raw ANSI escape bytes, silent description edits, and deceptive <code>ToolAnnotations</code>.</p>
+            <dl class="engine-readout">
+              <div><dt>Invisible Unicode</dt><dd>Tags, VS, zero-width, BiDi</dd><dd class="ro-pass">Scanned</dd></div>
+              <div><dt>ANSI escape bytes</dt><dd><code>0x1B</code> in metadata/schema</dd><dd class="ro-pass">Scanned</dd></div>
+              <div><dt>Description drift</dt><dd>Flagged even w/ schema edit</dd><dd class="ro-warn">Audit</dd></div>
+              <div><dt>Annotation hints</dt><dd>Mutating vs <code>readOnlyHint</code></dd><dd class="ro-pass">Audited</dd></div>
+            </dl>
+          </article>
+
+          <article id="eng-sarif" class="engine-card" style="--dot-c: var(--pass);">
+            <header class="engine-head">
+              <span class="engine-dot" aria-hidden="true"></span>
+              <h3 class="display-md">SARIF &amp; Lockfile</h3>
+              <span class="engine-tag">2.1.0</span>
+            </header>
+            <div class="engine-cmd">pactox check --stdio "./server mcp" --sarif-out pactox.sarif</div>
+            <p>Canonicalize snapshots into deterministic <code>mcp.lock.json</code> files with SHA-256 digests, and output Code Scanning-ready SARIF 2.1.0 plus sanitized Markdown Step Summaries.</p>
+            <dl class="engine-readout">
+              <div><dt>Lockfile digest</dt><dd>Canonical SHA-256 JSON</dd><dd class="ro-pass">Stable</dd></div>
+              <div><dt>SARIF 2.1.0</dt><dd>Full <code>driver.rules</code> metadata</dd><dd class="ro-pass">Native</dd></div>
+              <div><dt>Markdown hygiene</dt><dd>Neutralized <code>@mentions</code> &amp; HTML</dd><dd class="ro-pass">Safe</dd></div>
+              <div><dt>Baseline mode</dt><dd>Only fail on new findings</dd><dd class="ro-info">Opt-in</dd></div>
+            </dl>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="band-soft" aria-labelledby="bench-title">
+      <div class="wrap">
+        <div class="section-intro">
+          <div class="section-intro-stack">
+            <span class="kicker kicker-accent">Architecture &amp; Performance</span>
+            <h2 id="bench-title" class="display-lg">Pure core. <span class="dim-line">Sub-millisecond audits.</span></h2>
+          </div>
+          <p class="lead lead-muted-light">
+            Benchmarked with Criterion on synthetic nested MCP catalogs (10 resources, 5 prompts, enums, and annotations) and executed continuously in <code>.github/workflows/bench.yml</code>.
+          </p>
+        </div>
+
+        <div class="bench-grid" style="margin-top: clamp(32px, 4.5vw, 52px);">
+          <div class="emblem-panel">
+            <figure class="emblem-figure">
+              <picture>
+                <source srcset="assets/logo.webp" type="image/webp">
+                <img
+                  src="assets/logo.png"
+                  alt="PACTOX hexagonal shield emblem with fox, gear, security checkmark, and terminal prompt"
+                  width="512"
+                  height="512"
+                  loading="lazy"
+                  decoding="async"
+                >
+              </picture>
+            </figure>
+            <div class="crate-list">
+              <div class="crate-item">
+                <code>pactox-core</code>
+                <p>Pure domain logic with zero I/O, zero <code>tokio</code>, and zero <code>clap</code>: digest, diff, compat, tokens, security, scorecard, SARIF.</p>
+              </div>
+              <div class="crate-item">
+                <code>pactox-transport</code>
+                <p>Bounded live <code>stdio</code> and Streamable HTTP/SSE client with legacy SSE fallback, 16 MiB cap, redirect blocking, same-origin checks, credential redaction, and <code>smoke --execute</code>.</p>
+              </div>
+              <div class="crate-item">
+                <code>pactox-cli</code>
+                <p>Thin <code>clap</code> wrapper handling strict <code>.pactox.toml</code> loading, baseline filtering, and CI exit codes.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-right">
+            <div class="bench-bars" aria-label="Criterion microbenchmark timings for 50 and 200 MCP tools">
+              <div class="bench-bars-head">
+                <span>Criterion Operation (lower is better)</span>
+                <span>50 / 200 tools</span>
+              </div>
+              <div class="bench-row">
+                <code>diff_snapshots</code>
+                <span class="bench-track"><span class="bench-fill" style="--bar-w: 13%;"></span></span>
+                <span class="bench-vals">41.0 µs / <strong>191.2 µs</strong></span>
+              </div>
+              <div class="bench-row">
+                <code>evaluate_budget</code>
+                <span class="bench-track"><span class="bench-fill" style="--bar-w: 16%;"></span></span>
+                <span class="bench-vals">56.2 µs / <strong>239.5 µs</strong></span>
+              </div>
+              <div class="bench-row">
+                <code>scan_security</code>
+                <span class="bench-track"><span class="bench-fill" style="--bar-w: 18%;"></span></span>
+                <span class="bench-vals">59.1 µs / <strong>265.6 µs</strong></span>
+              </div>
+              <div class="bench-row">
+                <code>check_compatibility</code>
+                <span class="bench-track"><span class="bench-fill" style="--bar-w: 31%;"></span></span>
+                <span class="bench-vals">95.2 µs / <strong>456.2 µs</strong></span>
+              </div>
+              <div class="bench-row">
+                <code>canonicalize_and_digest</code>
+                <span class="bench-track"><span class="bench-fill is-accent" style="--bar-w: 83%;"></span></span>
+                <span class="bench-vals">332.6 µs / <strong>1.22 ms</strong></span>
+              </div>
+              <div class="bench-row">
+                <code>full_offline_audit</code>
+                <span class="bench-track"><span class="bench-fill is-accent" style="--bar-w: 100%;"></span></span>
+                <span class="bench-vals">396.5 µs / <strong>1.47 ms</strong></span>
+              </div>
+            </div>
+
+            <div class="arch-svg-card">
+              <svg viewBox="0 0 920 220" role="img" aria-labelledby="arch-svg-title arch-svg-desc" xmlns="http://www.w3.org/2000/svg">
+                <title id="arch-svg-title">pactox audit pipeline architecture</title>
+                <desc id="arch-svg-desc">Flow from MCP server stdio, HTTP/SSE, or JSON snapshot and mcp.lock.json through pactox-transport into pure Rust pactox-core producing exit codes, sanitized GitHub Step Summary and sticky PR comments, and SARIF 2.1.0.</desc>
+                <defs>
+                  <marker id="pipe-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 8 5 L 0 9 z" fill="#eb7a47"></path>
+                  </marker>
+                </defs>
+                <rect x="0" y="0" width="920" height="220" rx="10" fill="#081013"></rect>
+
+                <rect x="20" y="24" width="185" height="70" rx="9" fill="#131f22" stroke="#2f5254" stroke-width="1.5"></rect>
+                <text x="112" y="53" text-anchor="middle" fill="#f6eee0" font-family="ui-sans-serif,system-ui" font-size="13" font-weight="700">MCP Server</text>
+                <text x="112" y="73" text-anchor="middle" fill="#a8b0aa" font-family="ui-monospace,monospace" font-size="11">stdio, HTTP/SSE, JSON</text>
+
+                <rect x="20" y="126" width="185" height="70" rx="9" fill="#131f22" stroke="#215f56" stroke-width="1.5"></rect>
+                <text x="112" y="155" text-anchor="middle" fill="#4ad0b3" font-family="ui-monospace,monospace" font-size="13" font-weight="700">mcp.lock.json</text>
+                <text x="112" y="175" text-anchor="middle" fill="#a8b0aa" font-family="ui-monospace,monospace" font-size="11">canonical SHA-256</text>
+
+                <rect x="255" y="24" width="185" height="70" rx="9" fill="#131f22" stroke="#cc5028" stroke-width="1.5"></rect>
+                <text x="347" y="53" text-anchor="middle" fill="#eb7a47" font-family="ui-monospace,monospace" font-size="12" font-weight="700">pactox-transport</text>
+                <text x="347" y="73" text-anchor="middle" fill="#a8b0aa" font-family="ui-sans-serif,system-ui" font-size="11">16 MiB cap · redaction</text>
+
+                <rect x="490" y="20" width="210" height="180" rx="10" fill="#131f22" stroke="#2f5254" stroke-width="1.5"></rect>
+                <text x="595" y="45" text-anchor="middle" fill="#f6eee0" font-family="ui-monospace,monospace" font-size="13" font-weight="700">pactox-core</text>
+                <text x="595" y="62" text-anchor="middle" fill="#4ad0b3" font-family="ui-sans-serif,system-ui" font-size="10.5">pure Rust · zero I/O</text>
+
+                <rect x="510" y="75" width="170" height="24" rx="5" fill="#1a2a2e" stroke="#243436"></rect>
+                <text x="595" y="91" text-anchor="middle" fill="#f6eee0" font-family="ui-monospace,monospace" font-size="11">diff + SemVer</text>
+                <rect x="510" y="106" width="170" height="24" rx="5" fill="#1a2a2e" stroke="#243436"></rect>
+                <text x="595" y="122" text-anchor="middle" fill="#f6eee0" font-family="ui-monospace,monospace" font-size="11">multi-LLM compat</text>
+                <rect x="510" y="137" width="170" height="24" rx="5" fill="#1a2a2e" stroke="#243436"></rect>
+                <text x="595" y="153" text-anchor="middle" fill="#f6eee0" font-family="ui-monospace,monospace" font-size="11">token budget + delta</text>
+                <rect x="510" y="168" width="170" height="24" rx="5" fill="#1a2a2e" stroke="#243436"></rect>
+                <text x="595" y="184" text-anchor="middle" fill="#f6eee0" font-family="ui-monospace,monospace" font-size="11">security + annotations</text>
+
+                <rect x="748" y="24" width="152" height="48" rx="8" fill="#131f22" stroke="#cc5028" stroke-width="1.5"></rect>
+                <text x="824" y="46" text-anchor="middle" fill="#f6eee0" font-family="ui-sans-serif,system-ui" font-size="11.5" font-weight="700">Terminal / JSON</text>
+                <text x="824" y="62" text-anchor="middle" fill="#eb7a47" font-family="ui-monospace,monospace" font-size="10.5">exit 0 / 2 / 10..13</text>
+
+                <rect x="748" y="86" width="152" height="48" rx="8" fill="#131f22" stroke="#2f5254" stroke-width="1.5"></rect>
+                <text x="824" y="108" text-anchor="middle" fill="#f6eee0" font-family="ui-sans-serif,system-ui" font-size="11.5" font-weight="700">Step Summary / PR</text>
+                <text x="824" y="124" text-anchor="middle" fill="#a8b0aa" font-family="ui-monospace,monospace" font-size="10.5">sanitized Markdown</text>
+
+                <rect x="748" y="148" width="152" height="48" rx="8" fill="#131f22" stroke="#215f56" stroke-width="1.5"></rect>
+                <text x="824" y="170" text-anchor="middle" fill="#4ad0b3" font-family="ui-monospace,monospace" font-size="11.5" font-weight="700">SARIF 2.1.0</text>
+                <text x="824" y="186" text-anchor="middle" fill="#a8b0aa" font-family="ui-monospace,monospace" font-size="10.5">Code Scanning</text>
+
+                <line x1="205" y1="59" x2="251" y2="59" stroke="#eb7a47" stroke-width="2" marker-end="url(#pipe-arrow)"></line>
+                <line x1="440" y1="59" x2="486" y2="59" stroke="#eb7a47" stroke-width="2" marker-end="url(#pipe-arrow)"></line>
+                <line x1="205" y1="161" x2="486" y2="161" stroke="#4ad0b3" stroke-width="2" marker-end="url(#pipe-arrow)"></line>
+                <line x1="700" y1="48" x2="744" y2="48" stroke="#eb7a47" stroke-width="2" marker-end="url(#pipe-arrow)"></line>
+                <line x1="700" y1="110" x2="744" y2="110" stroke="#eb7a47" stroke-width="2" marker-end="url(#pipe-arrow)"></line>
+                <line x1="700" y1="172" x2="744" y2="172" stroke="#4ad0b3" stroke-width="2" marker-end="url(#pipe-arrow)"></line>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="proof" class="band-ink" aria-labelledby="proof-title">
+      <div class="wrap">
+        <div class="section-intro">
+          <div class="section-intro-stack">
+            <span class="kicker kicker-accent">Verified In Live CI</span>
+            <h2 id="proof-title" class="display-lg">47 production tools. <span class="dim-line">Zero alerts merged.</span></h2>
+          </div>
+          <p class="lead lead-muted-dark">
+            Running inside GitHub Actions on <code>jrsimog/whatsapp-mcp-rs</code> PR #9 with full 40-char SHA pinning, <code>SHA256SUMS</code> verification, and live Code Scanning SARIF upload.
+          </p>
+        </div>
+
+        <div class="proof-frame">
+          <div class="proof-zoom-inner">
+            <div class="proof-card-top">
+              <p class="proof-repo">jrsimog/whatsapp-mcp-rs</p>
+              <a class="btn-link" href="https://github.com/jrsimog/whatsapp-mcp-rs/pull/9">Inspect merged PR #9 →</a>
+            </div>
+            <div class="proof-overall">
+              <strong>Score 100/100 · Grade A</strong>
+              <span>Run #50677825174 · 47 MCP tools · 26 ms total</span>
+            </div>
+            <div class="proof-bars">
+              <div>
+                <div class="proof-bar-top"><span>Contract Diff vs mcp.lock.json</span><span>sha256: c8f1c44b... · 0 breaking</span></div>
+                <div class="proof-strip" role="img" aria-label="47 of 47 tools match the canonical lockfile"></div>
+              </div>
+              <div>
+                <div class="proof-bar-top"><span>Multi-LLM Schema Compatibility</span><span>Claude · Gemini · OpenAI · Cursor · VS Code</span></div>
+                <div class="proof-strip" role="img" aria-label="47 of 47 tools pass compatibility checks"></div>
+              </div>
+              <div>
+                <div class="proof-bar-top"><span>PR Token Budget (~8,563 / 9,500)</span><span>Delta +0 tokens</span></div>
+                <div class="proof-strip" role="img" aria-label="Token budget healthy with 0 delta">
+                  <span class="proof-strip-mark" aria-hidden="true"></span>
+                </div>
+                <span class="proof-strip-note">Tool #32 guarded · warn_per_tool = 500</span>
+              </div>
+              <div>
+                <div class="proof-bar-top"><span>Anti-Rug-Pull &amp; SARIF 2.1.0</span><span>0 Code Scanning alerts (1 s upload)</span></div>
+                <div class="proof-strip" role="img" aria-label="47 of 47 tools clean of Unicode, ANSI, and annotation issues"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="proof-previews">
+          <article class="code-box">
+            <div class="code-head">
+              <span>Terminal Scorecard (failing PR example)</span>
+              <span class="sev-badge sev-high">▲ Exit 10</span>
+            </div>
+            <pre role="region" aria-label="Terminal audit report example" tabindex="0"><code><span class="prompt-sigil">$</span> pactox check --stdio "./my-mcp-server mcp" --baseline mcp.lock.json
+
+pactox report - demo-mcp | Score: 70/100 (Grade C) | Tokens/turn: ~612
+Token delta vs baseline: +148
+[high]   PX-BRK-002 (tool:search_docs) - new required param `workspace`
+         at `inputSchema` breaks existing callers
+[high]   PX-CMP-002 (tool:search_docs) - Gemini rejects `$ref` keywords
+         inside tool schema (`inputSchema.properties.filter`)
+[medium] PX-SEC-003 (tool:list_items)  - tool description text changed
+         between snapshots
+Capture timing: initialize 14ms, tools/list 3ms</code></pre>
+          </article>
+
+          <article class="code-box">
+            <div class="code-head">
+              <span>GitHub Step Summary (sanitized Markdown)</span>
+              <span class="sev-badge sev-cat">Safe Output</span>
+            </div>
+            <pre role="region" aria-label="GitHub Actions Step Summary output" tabindex="0"><code>## pactox report: `demo-mcp`
+
+- **Score:** 70/100 (Grade **C**)
+- **Estimated tokens/turn:** ~612 (+148)
+- **Findings:** 3
+
+| Severity | Rule | Target | Message |
+| :--- | :--- | :--- | :--- |
+| high | `PX-BRK-002` | `tool:search_docs` | new required param |
+| high | `PX-CMP-002` | `tool:search_docs` | Gemini rejects `$ref` |
+| medium | `PX-SEC-003` | `tool:list_items` | description changed |
+
+Note: `@mentions` wrapped in ticks, HTML escaped, pipes neutralized.</code></pre>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup" class="band-paper" aria-labelledby="setup-title">
+      <div class="wrap">
+        <div class="section-intro">
+          <div class="section-intro-stack">
+            <span class="kicker kicker-accent">30-Second Setup</span>
+            <h2 id="setup-title" class="display-lg">Three steps <span class="dim-line">to locked contracts.</span></h2>
+          </div>
+          <p class="lead lead-muted-light">
+            No hosted service, no dashboard sign-up, and no hand-written JSON snapshots.
+          </p>
+        </div>
+
+        <div class="setup-stack">
+          <article class="setup-card setup-ink">
+            <div class="setup-copy">
+              <p class="setup-num">01</p>
+              <h3>Lock your contract.</h3>
+              <p>Generate <code>.pactox.toml</code> and <code>.github/workflows/pactox.yml</code> in one command, then capture your canonical SHA-256 baseline over live <code>stdio</code> or <code>--http</code>.</p>
+              <div class="setup-chips">
+                <span class="setup-chip">No backend</span>
+                <span class="setup-chip">Live stdio</span>
+                <span class="setup-chip">SHA-256 lockfile</span>
+                <span class="setup-chip">Any language</span>
+              </div>
+            </div>
+            <div class="code-box">
+              <div class="code-head">
+                <span>Initialize locally</span>
+                <div class="copy-control">
+                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-step1" aria-label="Copy initialization commands">
+                    <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                    <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                    <span>Copy</span>
+                  </button>
+                  <span class="copy-live" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+              <pre role="region" aria-label="Step 1 install and lockfile commands" tabindex="0"><code id="cmd-step1">cargo install --git https://github.com/jrsimog/pactox --bin pactox
 pactox init --github-workflow
 pactox snapshot --stdio "./target/release/my-mcp-server mcp"</code></pre>
-      <pre><code>name: MCP Contract Audit
-on: [pull_request]
-jobs:
-  pactox:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: jrsimog/pactox@v0.1.0
-        with:
-          stdio: './target/release/my-mcp-server mcp'</code></pre>
-      <pre><code><span class="ok">pactox report - demo-mcp | Score: 100/100 (Grade A) | Tokens/turn: ~389</span>
-Token delta vs baseline: <span class="warn">+18</span>
-No findings detected.
-Capture timing: initialize 14ms, tools/list 3ms</code></pre>
-    </section>
+            </div>
+          </article>
 
-    <section id="customize">
-      <h2>Customize for Your Repo</h2>
-      <p style="color: var(--muted);">Zero config works out of the box and auto-diffs against <code>mcp.lock.json</code>. Tailor controls anytime with <code>.pactox.toml</code> or Action inputs like <code>providers</code>, <code>fail-on</code>, <code>max-tokens</code>, <code>max-delta</code>, and <code>baseline-mode</code>.</p>
-    </section>
+          <article class="setup-card setup-accent">
+            <div class="setup-copy">
+              <p class="setup-num">02</p>
+              <h3>Pin the GitHub Action.</h3>
+              <p>Use <code>jrsimog/pactox@v0.2.0</code> (or pin the full 40-char commit SHA of <code>v0.2.0</code>; <code>version: auto</code> resolves the matching release from <code>Cargo.toml</code> automatically) and upload <code>pactox.sarif</code> to GitHub Code Scanning.</p>
+              <div class="setup-chips">
+                <span class="setup-chip">SHA pinned</span>
+                <span class="setup-chip">SHA256SUMS</span>
+                <span class="setup-chip">SLSA provenance</span>
+              </div>
+            </div>
+            <div class="code-box">
+              <div class="code-head">
+                <span>.github/workflows/mcp-contract.yml</span>
+                <div class="copy-control">
+                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-step2" aria-label="Copy SHA-pinned GitHub Action YAML">
+                    <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                    <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                    <span>Copy</span>
+                  </button>
+                  <span class="copy-live" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+              <pre role="region" aria-label="Step 2 GitHub Actions workflow configuration" tabindex="0"><code id="cmd-step2">permissions:
+  contents: read
+  security-events: write
 
-    <section id="rules">
-      <h2>Rule Families</h2>
-      <div class="grid">
-        <article class="card"><h2>PX-BRK</h2><p>Removed tools, new required inputs, incompatible schema updates.</p></article>
-        <article class="card"><h2>PX-CMP</h2><p>Dangling required keys, Gemini <code>$ref</code>/<code>additionalProperties</code>, tool name limits.</p></article>
-        <article class="card"><h2>PX-TOK</h2><p>Catalog token ceilings and per-PR context delta gates.</p></article>
-        <article class="card"><h2>PX-SEC / PX-ANN</h2><p>Unicode smuggling, raw ANSI, description drift, and ToolAnnotations contradictions.</p></article>
+steps:
+  - uses: jrsimog/pactox@v0.2.0
+    with:
+      stdio: './target/release/my-mcp-server mcp'
+      sarif-output: pactox.sarif
+  - if: always()
+    uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+    with:
+      sarif_file: pactox.sarif</code></pre>
+            </div>
+          </article>
+
+          <article class="setup-card setup-soft">
+            <div class="setup-copy">
+              <p class="setup-num">03</p>
+              <h3>Tune .pactox.toml.</h3>
+              <p>Strict TOML parsing with <code>deny_unknown_fields</code> catches typos early. Set token ceilings tailored to your catalog and opt into <code>baseline_mode</code> for gradual adoption.</p>
+              <div class="setup-chips">
+                <span class="setup-chip">Strict TOML</span>
+                <span class="setup-chip">Baseline mode</span>
+                <span class="setup-chip">Custom gates</span>
+              </div>
+            </div>
+            <div class="code-box">
+              <div class="code-head">
+                <span>.pactox.toml</span>
+                <div class="copy-control">
+                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-step3" aria-label="Copy .pactox.toml configuration">
+                    <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                    <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                    <span>Copy</span>
+                  </button>
+                  <span class="copy-live" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+              <pre role="region" aria-label="Step 3 pactox.toml configuration" tabindex="0"><code id="cmd-step3">lockfile = "mcp.lock.json"
+spec_version = "2026-07-28"
+
+[compat]
+providers = ["claude", "gemini", "openai", "cursor", "vscode"]
+fail_on_warning = false
+
+[tokens]
+max_total = 4000
+max_delta = 300
+warn_per_tool = 350
+
+[security]
+unicode_scan = true
+ansi_scan = true
+annotation_audit = true
+fail_on = "high"
+
+[diff]
+fail_on_breaking = true
+detect_description_drift = true
+baseline_mode = false
+
+[smoke]
+timeout_seconds = 10
+read_only_only = true</code></pre>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
 
-    <footer>
-      Dual-licensed under MIT OR Apache-2.0 ·
-      <a href="https://github.com/jrsimog/pactox">GitHub</a> ·
-      <a href="https://docs.rs/pactox">docs.rs</a>
-    </footer>
+    <section id="reference" class="band-ink" aria-labelledby="ref-title">
+      <div class="wrap">
+        <div class="section-intro">
+          <div class="section-intro-stack">
+            <span class="kicker kicker-accent">Technical Reference</span>
+            <h2 id="ref-title" class="display-lg">Every flag, exit code, <span class="dim-line">&amp; release target.</span></h2>
+          </div>
+          <p class="lead lead-muted-dark">
+            Complete specification for GitHub Actions, CLI automation, static archives, and security guarantees.
+          </p>
+        </div>
+
+        <div class="ref-block" id="action-inputs">
+          <h3 class="display-md">17 GitHub Action Inputs (<code>action.yml</code>)</h3>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="inputs-caption">
+            <table class="data-table stack-table">
+              <caption id="inputs-caption">All supported inline inputs for jrsimog/pactox</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Input</th>
+                  <th scope="col">Default</th>
+                  <th scope="col">Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row" data-label="Input"><code>stdio</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Live MCP server command launched over stdio (recommended)</td></tr>
+                <tr><th scope="row" data-label="Input"><code>input</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Existing contract snapshot JSON (alternative to stdio/http)</td></tr>
+                <tr><th scope="row" data-label="Input"><code>http</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Streamable HTTP or legacy SSE MCP endpoint URL (alternative to stdio/input)</td></tr>
+                <tr><th scope="row" data-label="Input"><code>headers</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Newline-separated HTTP headers in <code>Name: Value</code> format for http mode</td></tr>
+                <tr><th scope="row" data-label="Input"><code>baseline</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Explicit lockfile path for diffs and token deltas</td></tr>
+                <tr><th scope="row" data-label="Input"><code>auto-baseline</code></th><td data-label="Default"><code>true</code></td><td data-label="Description">Automatically diff against <code>mcp.lock.json</code> when present</td></tr>
+                <tr><th scope="row" data-label="Input"><code>baseline-mode</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Suppress compat/security findings already present in baseline</td></tr>
+                <tr><th scope="row" data-label="Input"><code>providers</code></th><td data-label="Default"><code>.pactox.toml</code></td><td data-label="Description">Comma-separated: <code>claude,gemini,openai,openai-strict,cursor,vscode</code></td></tr>
+                <tr><th scope="row" data-label="Input"><code>fail-on</code></th><td data-label="Default"><code>high</code></td><td data-label="Description">Minimum severity failing CI: <code>info|low|medium|high|critical</code></td></tr>
+                <tr><th scope="row" data-label="Input"><code>max-tokens</code></th><td data-label="Default"><code>4000</code></td><td data-label="Description">Maximum total catalog tokens per LLM turn</td></tr>
+                <tr><th scope="row" data-label="Input"><code>max-delta</code></th><td data-label="Default"><code>300</code></td><td data-label="Description">Maximum token increase allowed per PR</td></tr>
+                <tr><th scope="row" data-label="Input"><code>timeout</code></th><td data-label="Default"><code>15</code></td><td data-label="Description">Per-request timeout in seconds for live stdio or http capture</td></tr>
+                <tr><th scope="row" data-label="Input"><code>config</code></th><td data-label="Default"><code>.pactox.toml</code></td><td data-label="Description">Custom path to a TOML configuration file</td></tr>
+                <tr><th scope="row" data-label="Input"><code>sarif-output</code></th><td data-label="Default"><code>pactox.sarif</code></td><td data-label="Description">Output path for the generated SARIF 2.1.0 report</td></tr>
+                <tr><th scope="row" data-label="Input"><code>comment</code></th><td data-label="Default"><code>false</code></td><td data-label="Description">Set <code>true</code> to post or update a sanitized sticky PR comment (requires <code>pull-requests: write</code>)</td></tr>
+                <tr><th scope="row" data-label="Input"><code>github-token</code></th><td data-label="Default"><code>github.token</code></td><td data-label="Description">Token used when <code>comment</code> is enabled</td></tr>
+                <tr><th scope="row" data-label="Input"><code>version</code></th><td data-label="Default"><code>auto</code></td><td data-label="Description">Release tag matching pinned ref or <code>Cargo.toml</code>, or explicit tag like <code>v0.2.0</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="ref-block" id="cli">
+          <h3 class="display-md">CLI Subcommands &amp; Exit Codes</h3>
+          <div class="ref-two-col">
+            <div class="table-scroll" tabindex="0" role="region" aria-labelledby="cli-caption">
+              <table class="data-table stack-table">
+                <caption id="cli-caption">7 Subcommands (--format terminal|markdown|json|sarif)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Command</th>
+                    <th scope="col">Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row" data-label="Command"><code>pactox init [--github-workflow] [--config &lt;file&gt;]</code></th><td data-label="Purpose">Write <code>.pactox.toml</code> and optional workflow YAML</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox snapshot --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] | --input &lt;file&gt;</code></th><td data-label="Purpose">Canonicalize snapshot JSON and print SHA-256 digest</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox diff [--base &lt;file&gt;] --head-stdio &lt;cmd&gt; | --head-http &lt;url&gt;</code></th><td data-label="Purpose">Diff two contracts and infer SemVer bump</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox compat --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] | --input &lt;file&gt;</code></th><td data-label="Purpose">Validate schemas against configured provider profiles</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox check --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] [--baseline] [--sarif-out]</code></th><td data-label="Purpose">Full audit, scorecard, Step Summary, and SARIF</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox smoke --stdio &lt;cmd&gt; | --http &lt;url&gt; [--execute] [--format json]</code></th><td data-label="Purpose">List eligible read-only tools or invoke them live with schema defaults</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox explain &lt;RULE_ID&gt;</code></th><td data-label="Purpose">Print rationale and remediation for any rule</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="table-scroll" tabindex="0" role="region" aria-labelledby="exit-caption">
+              <table class="data-table stack-table">
+                <caption id="exit-caption">6 CI Exit Codes</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Code</th>
+                    <th scope="col">Meaning</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row" data-label="Code"><span class="sev-badge sev-low">0</span></th><td data-label="Meaning">Passed with zero blocking findings</td></tr>
+                  <tr><th scope="row" data-label="Code"><span class="sev-badge sev-cat">2</span></th><td data-label="Meaning">Runtime, I/O, JSON, TOML, timeout, or config error</td></tr>
+                  <tr><th scope="row" data-label="Code"><span class="sev-badge sev-high">10</span></th><td data-label="Meaning">Breaking contract changes detected</td></tr>
+                  <tr><th scope="row" data-label="Code"><span class="sev-badge sev-high">11</span></th><td data-label="Meaning">Multi-provider compatibility defect detected</td></tr>
+                  <tr><th scope="row" data-label="Code"><span class="sev-badge sev-med">12</span></th><td data-label="Meaning">Token budget ceiling or PR delta exceeded</td></tr>
+                  <tr><th scope="row" data-label="Code"><span class="sev-badge sev-crit">13</span></th><td data-label="Meaning">Security or <code>ToolAnnotations</code> finding meeting <code>fail_on</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="ref-block" id="releases">
+          <h3 class="display-md">5 Static Release Targets (<code>SHA256SUMS</code> + SLSA)</h3>
+          <div class="target-grid">
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0"><strong>Linux x86_64</strong><span>x86_64-unknown-linux-gnu.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0"><strong>Linux ARM64</strong><span>aarch64-unknown-linux-gnu.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0"><strong>macOS Apple Silicon</strong><span>aarch64-apple-darwin.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0"><strong>macOS Intel</strong><span>x86_64-apple-darwin.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0"><strong>Windows x86_64</strong><span>x86_64-pc-windows-msvc.zip</span></a>
+          </div>
+        </div>
+
+        <div class="ref-block" id="security">
+          <h3 class="display-md">6 Security Guarantees</h3>
+          <div class="sec-grid">
+            <article class="sec-card"><h3>✓ 100% offline by default</h3><p>Zero telemetry, zero external API calls, and zero hosted backend required.</p></article>
+            <article class="sec-card"><h3>✓ Strict Rust lints</h3><p>Enforces <code>unsafe_code = "forbid"</code>, <code>unwrap_used = "deny"</code>, and <code>expect_used = "deny"</code>.</p></article>
+            <article class="sec-card"><h3>✓ Bounded stdio &amp; HTTP/SSE</h3><p>16 MiB cap, 100-page limit, stderr drain, <code>kill_on_drop(true)</code>, HTTP redirects disabled, and same-origin SSE checks.</p></article>
+            <article class="sec-card"><h3>✓ Credential redaction</h3><p><code>redact_argv</code> masks flag values, auth headers, and URL credentials; HTTP errors strip URLs with <code>without_url()</code>.</p></article>
+            <article class="sec-card"><h3>✓ Safe smoke defaults</h3><p>Only <code>readOnlyHint: true</code> tools are selected, and <code>--execute</code> requires schema <code>const</code> or <code>default</code> values.</p></article>
+            <article class="sec-card"><h3>✓ Sanitized reports</h3><p>Markdown neutralizes <code>@mentions</code>, escapes HTML and pipes, and omits invisible Unicode.</p></article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="band-soft" aria-labelledby="faq-title">
+      <div class="wrap faq-grid">
+        <div class="faq-sticky">
+          <span class="kicker kicker-accent">Frequently Asked Questions</span>
+          <h2 id="faq-title" class="display-lg">Questions <span class="dim-line">engineers ask.</span></h2>
+          <p class="lead lead-muted-light">Straight answers about offline guarantees, stdio safety, SHA pinning, and gradual rollouts.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" name="faq">
+            <summary>Does pactox require a hosted server or API key?</summary>
+            <p>No. Everything runs offline inside one static Rust binary on your machine or GitHub Actions runner. Zero telemetry, zero accounts, and zero recurring infrastructure cost.</p>
+          </details>
+          <details class="faq-item" name="faq">
+            <summary>How does pactox keep live stdio and HTTP/SSE capture safe when run in CI?</summary>
+            <p>Live capture only invokes <code>initialize</code> and read-only listing calls (<code>tools/list</code>, <code>resources/list</code>, <code>prompts/list</code>). Frames and response bodies are capped at 16 MiB, pagination at 100 pages, per-operation timeouts terminate stalled processes via <code>kill_on_drop(true)</code>, HTTP redirects are disabled, legacy SSE endpoints must match origin, credentials are redacted, and <code>smoke --execute</code> only invokes <code>readOnlyHint: true</code> tools whose required parameters have schema <code>const</code> or <code>default</code> values.</p>
+          </details>
+          <details class="faq-item" name="faq">
+            <summary>How does version: auto work when pinning the Action to a commit SHA?</summary>
+            <p>In v0.1.0, <code>version: auto</code> only checked whether <code>github.action_ref</code> started with <code>v</code>, so SHA pins required setting <code>version: v0.1.0</code> explicitly. Starting in v0.2.0, <code>version: auto</code> also reads the workspace version from the pinned Action's <code>Cargo.toml</code> before falling back to <code>latest</code>.</p>
+          </details>
+          <details class="faq-item" name="faq">
+            <summary>Can I adopt pactox gradually on an existing MCP server with legacy warnings?</summary>
+            <p>Yes. Enable <code>baseline_mode = true</code> in <code>.pactox.toml</code> (or pass <code>baseline-mode: 'true'</code> in the Action) so CI ignores pre-existing compatibility and security findings captured in <code>mcp.lock.json</code> and only fails on newly introduced issues.</p>
+          </details>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer id="footer" class="band-ink">
+    <div class="wrap">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <a class="footer-logo" href="#hero" aria-label="pactox, back to top">
+            <picture>
+              <source srcset="assets/logo-128.webp" type="image/webp">
+              <img src="assets/logo-128.png" alt="" width="40" height="40" loading="lazy" decoding="async">
+            </picture>
+            <span>pactox</span>
+          </a>
+          <p class="footer-note">Offline-first Rust 2024 auditor for Model Context Protocol contracts, schemas, token budgets, and security.</p>
+        </div>
+
+        <div class="footer-col">
+          <h2>Documentation</h2>
+          <ul>
+            <li><a href="#radar">17-Rule Radar</a></li>
+            <li><a href="#engines">5 Audit Engines</a></li>
+            <li><a href="#benchmarks">Criterion Benchmarks</a></li>
+            <li><a href="#reference">CLI &amp; Exit Codes</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h2>Proof &amp; Guides</h2>
+          <ul>
+            <li><a href="#proof">Live PR #9 Proof</a></li>
+            <li><a href="#security">Security Guarantees</a></li>
+            <li><a href="#setup">30-Second Setup</a></li>
+            <li><a href="#faq">FAQ</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h2>Links</h2>
+          <ul>
+            <li><a href="https://github.com/jrsimog/pactox">GitHub</a></li>
+            <li><a href="https://github.com/jrsimog/pactox/issues">Issues</a></li>
+            <li><a href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0">Releases v0.2.0</a></li>
+            <li><a href="https://github.com/jrsimog/whatsapp-mcp-rs/pull/9">whatsapp-mcp-rs PR #9</a></li>
+            <li><a href="https://github.com/jrsimog/pactox/security">Security</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-wordmark" aria-hidden="true">
+        <span style="--li: 0;">P</span>
+        <span style="--li: 1;">A</span>
+        <span style="--li: 2;">C</span>
+        <span style="--li: 3;">T</span>
+        <span style="--li: 4;">O</span>
+        <span style="--li: 5;">X</span>
+      </div>
+
+      <div class="footer-bottom">
+        <p>© 2026 PACTOX · Dual-licensed under MIT OR Apache-2.0</p>
+        <ul class="footer-legal">
+          <li><a href="https://github.com/jrsimog/pactox/blob/main/LICENSE-MIT">MIT License</a></li>
+          <li><a href="https://github.com/jrsimog/pactox/blob/main/LICENSE-APACHE">Apache-2.0</a></li>
+          <li><a href="https://github.com/jrsimog/pactox/security">Security</a></li>
+        </ul>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://jrsimog.github.io/pactox/sitemap.xml

@@ -1,0 +1,9 @@
+Self-hosted fonts used by PACTOX documentation:
+
+1. Beiruti (variable weight 400..800, Latin & Latin-ext)
+   License: SIL Open Font License 1.1 (https://openfontlicense.org)
+
+2. Mozilla Text (variable weight 400..600, Latin & Latin-ext)
+   License: SIL Open Font License 1.1 (https://openfontlicense.org)
+
+Served locally from docs/assets/fonts/ with zero external CDN requests at runtime.
