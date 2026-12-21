@@ -223,7 +223,7 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.pactox.example.toml");
         if path.exists() {
             let on_disk = fs::read_to_string(path).unwrap();
-            assert_eq!(on_disk, STARTER_CONFIG);
+            assert_eq!(on_disk.replace("\r\n", "\n"), STARTER_CONFIG);
         }
     }
 
