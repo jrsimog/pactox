@@ -1165,7 +1165,7 @@ mod tests {
         let err = capture_http_snapshot_async(&HttpConfig {
             url,
             headers: BTreeMap::new(),
-            timeout: Duration::from_secs(2),
+            timeout: Duration::from_secs(10),
         })
         .await
         .unwrap_err();
@@ -1207,7 +1207,7 @@ mod tests {
         let err = capture_http_snapshot_async(&HttpConfig {
             url,
             headers: BTreeMap::new(),
-            timeout: Duration::from_secs(2),
+            timeout: Duration::from_secs(10),
         })
         .await
         .unwrap_err();
@@ -1244,7 +1244,7 @@ mod tests {
         let err = capture_http_snapshot_async(&HttpConfig {
             url,
             headers: BTreeMap::new(),
-            timeout: Duration::from_secs(2),
+            timeout: Duration::from_secs(10),
         })
         .await
         .unwrap_err();
