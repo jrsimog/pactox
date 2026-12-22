@@ -206,6 +206,7 @@ fn dedup_by_key<T>(
 pub(crate) fn scrub_ansi_and_unicode(text: &str) -> (String, bool, bool) {
     let mut had_unicode = false;
     let mut had_ansi = false;
+    let mut no_string_terminator = false;
     let mut cleaned = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
 
@@ -236,28 +237,32 @@ pub(crate) fn scrub_ansi_and_unicode(text: &str) -> (String, bool, bool) {
                     }
                 }
                 Some(']' | 'P' | 'X' | '^' | '_') => {
-                    let mut lookahead = chars.clone();
-                    let _ = lookahead.next();
-                    let mut found_terminator = false;
-                    let mut inner_unicode = false;
-                    while let Some(seq) = lookahead.next() {
-                        if seq == '\x07' {
-                            found_terminator = true;
-                            break;
+                    if !no_string_terminator {
+                        let mut lookahead = chars.clone();
+                        let _ = lookahead.next();
+                        let mut found_terminator = false;
+                        let mut inner_unicode = false;
+                        while let Some(seq) = lookahead.next() {
+                            if seq == '\x07' {
+                                found_terminator = true;
+                                break;
+                            }
+                            if seq == '\x1b' && lookahead.peek() == Some(&'\\') {
+                                let _ = lookahead.next();
+                                found_terminator = true;
+                                break;
+                            }
+                            if is_suspicious_unicode_char(seq) {
+                                inner_unicode = true;
+                            }
                         }
-                        if seq == '\x1b' && lookahead.peek() == Some(&'\\') {
-                            let _ = lookahead.next();
-                            found_terminator = true;
-                            break;
-                        }
-                        if is_suspicious_unicode_char(seq) {
-                            inner_unicode = true;
-                        }
-                    }
-                    if found_terminator {
-                        chars = lookahead;
-                        if inner_unicode {
-                            had_unicode = true;
+                        if found_terminator {
+                            chars = lookahead;
+                            if inner_unicode {
+                                had_unicode = true;
+                            }
+                        } else {
+                            no_string_terminator = true;
                         }
                     }
                 }
@@ -773,5 +778,14 @@ mod tests {
         assert!(report.fixes.iter().any(|f| f.rule_id == "PX-SEC-001"));
         assert!(report.fixes.iter().any(|f| f.rule_id == "PX-SEC-002"));
         assert!(report.fixes.iter().any(|f| f.rule_id == "PX-CMP-001"));
+    }
+
+    #[test]
+    fn scrub_ansi_and_unicode_handles_repeated_unterminated_osc_in_linear_time() {
+        let input = "\x1b]".repeat(50_000);
+        let (cleaned, had_unicode, had_ansi) = scrub_ansi_and_unicode(&input);
+        assert_eq!(cleaned, "]".repeat(50_000));
+        assert!(!had_unicode);
+        assert!(had_ansi);
     }
 }

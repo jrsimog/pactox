@@ -564,6 +564,15 @@ fn parse_findings_envelope(raw_text: &str) -> Result<Value, TransportError> {
 }
 
 fn find_findings_object(text: &str) -> Option<Value> {
+    const FINDINGS_KEY: &str = "\"findings\"";
+    let findings_offsets: Vec<usize> = text
+        .match_indices(FINDINGS_KEY)
+        .map(|(offset, _)| offset)
+        .collect();
+    if findings_offsets.is_empty() {
+        return None;
+    }
+
     let mut stack = Vec::new();
     let mut in_string = false;
     let mut escaped = false;
@@ -585,9 +594,13 @@ fn find_findings_object(text: &str) -> Option<Value> {
             b'{' => stack.push(idx),
             b'}' => {
                 if let Some(start) = stack.pop() {
-                    let candidate = &text[start..=idx];
-                    if candidate.contains("\"findings\"") {
+                    let pos = findings_offsets.partition_point(|&offset| offset < start);
+                    let contains_findings = findings_offsets
+                        .get(pos)
+                        .is_some_and(|&offset| offset + FINDINGS_KEY.len() <= idx);
+                    if contains_findings {
                         attempts += 1;
+                        let candidate = &text[start..=idx];
                         if let Ok(val) = serde_json::from_str::<Value>(candidate)
                             && val.get("findings").and_then(Value::as_array).is_some()
                         {
@@ -793,6 +806,20 @@ mod tests {
             r#"{"findings":[{"rule":"PX-AI-001","target":"tool:x","message":"bad"}]}"#
         );
         let findings = parse_ai_findings(&with_payload).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id.0, "PX-AI-001");
+
+        let nested = format!("{}{}", "{".repeat(100_000), "}".repeat(100_000));
+        assert!(parse_ai_findings(&nested).is_err());
+
+        let nested_with_outer_key = format!("\"findings\"{nested}");
+        assert!(parse_ai_findings(&nested_with_outer_key).is_err());
+
+        let nested_then_payload = format!(
+            "{nested}{}",
+            r#"{"findings":[{"rule":"PX-AI-001","target":"tool:x","message":"bad"}]}"#
+        );
+        let findings = parse_ai_findings(&nested_then_payload).unwrap();
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id.0, "PX-AI-001");
     }
