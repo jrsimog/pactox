@@ -1,0 +1,55 @@
+{
+  "name": "pactox",
+  "version": "0.2.0",
+  "mcpName": "io.github.jrsimog/pactox",
+  "description": "All-in-one Rust auditor for MCP contracts, multi-LLM schema compatibility, token budgets, and surface security.",
+  "license": "MIT OR Apache-2.0",
+  "author": "José Ramón Simó <jrsimog@users.noreply.github.com>",
+  "homepage": "https://jrsimog.github.io/pactox/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jrsimog/pactox.git",
+    "directory": "packaging/npm"
+  },
+  "bugs": {
+    "url": "https://github.com/jrsimog/pactox/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "json-schema",
+    "contract-testing",
+    "linter",
+    "security",
+    "sarif",
+    "rust",
+    "cli"
+  ],
+  "bin": {
+    "pactox": "bin/pactox.js"
+  },
+  "files": [
+    "bin/pactox.js",
+    "lib/installer.js",
+    "scripts/postinstall.js",
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/postinstall.js",
+    "test": "node --test test/installer.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ]
+}

@@ -1,0 +1,336 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const https = require('node:https');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const REPO = 'jrsimog/pactox';
+const MAX_REDIRECTS = 5;
+const MAX_BYTES = 50 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 60_000;
+
+const ALLOWED_REDIRECT_HOSTS = Object.freeze([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+]);
+
+const TARGET_MAP = Object.freeze({
+  'linux-x64': { target: 'x86_64-unknown-linux-gnu', ext: 'tar.gz', bin: 'pactox' },
+  'linux-arm64': { target: 'aarch64-unknown-linux-gnu', ext: 'tar.gz', bin: 'pactox' },
+  'darwin-arm64': { target: 'aarch64-apple-darwin', ext: 'tar.gz', bin: 'pactox' },
+  'darwin-x64': { target: 'x86_64-apple-darwin', ext: 'tar.gz', bin: 'pactox' },
+  'win32-x64': { target: 'x86_64-pc-windows-msvc', ext: 'zip', bin: 'pactox.exe' },
+});
+
+const PACKAGE_DIR = path.resolve(__dirname, '..');
+const DEFAULT_VERSION = require('../package.json').version;
+
+function resolveTarget(platform = process.platform, arch = process.arch) {
+  const key = `${platform}-${arch}`;
+  const entry = TARGET_MAP[key];
+  if (!entry) {
+    throw new Error(
+      `Unsupported platform '${key}' for prebuilt pactox binary. Install from crates.io instead: cargo install pactox`
+    );
+  }
+  return entry;
+}
+
+function buildReleaseUrls(version = DEFAULT_VERSION, targetInfo = resolveTarget()) {
+  const normalized = String(version).replace(/^v/, '');
+  if (!/^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$/.test(normalized)) {
+    throw new Error(`Invalid pactox version '${version}'.`);
+  }
+  const tag = `v${normalized}`;
+  const archive = `pactox-${targetInfo.target}.${targetInfo.ext}`;
+  const baseUrl = `https://github.com/${REPO}/releases/download/${tag}`;
+  return {
+    tag,
+    archive,
+    archiveUrl: `${baseUrl}/${archive}`,
+    checksumsUrl: `${baseUrl}/SHA256SUMS`,
+  };
+}
+
+function validateDownloadUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid download URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`Refusing non-HTTPS download URL: ${rawUrl}`);
+  }
+  if (!ALLOWED_REDIRECT_HOSTS.includes(parsed.hostname)) {
+    throw new Error(`Refusing download from untrusted host '${parsed.hostname}'.`);
+  }
+  return parsed;
+}
+
+function parseSha256Sums(content, archiveName) {
+  const lines = String(content).split(/\r?\n/);
+  for (const line of lines) {
+    const match = line.match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
+    if (!match) {
+      continue;
+    }
+    if (match[2].trim() === archiveName) {
+      return match[1].toLowerCase();
+    }
+  }
+  throw new Error(`Checksum entry not found for '${archiveName}' in SHA256SUMS.`);
+}
+
+function verifySha256(filePath, expectedHex) {
+  const normalizedExpected = String(expectedHex).trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalizedExpected)) {
+    throw new Error(`Malformed expected SHA-256 digest '${expectedHex}'.`);
+  }
+  const hash = crypto.createHash('sha256');
+  const data = fs.readFileSync(filePath);
+  hash.update(data);
+  const actualBuf = hash.digest();
+  const expectedBuf = Buffer.from(normalizedExpected, 'hex');
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    throw new Error(
+      `SHA-256 verification failed for '${path.basename(filePath)}' (expected ${normalizedExpected}, got ${actualBuf.toString('hex')}).`
+    );
+  }
+  return normalizedExpected;
+}
+
+function isWritableDir(dirPath) {
+  try {
+    fs.accessSync(dirPath, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getCacheBinaryPath(options = {}) {
+  const version = String(options.version || DEFAULT_VERSION).replace(/^v/, '');
+  const targetInfo = options.targetInfo || resolveTarget();
+  const env = options.env || process.env;
+  const packageDir = options.packageDir || PACKAGE_DIR;
+
+  if (env.PACTOX_CACHE_DIR && env.PACTOX_CACHE_DIR.trim() !== '') {
+    return path.join(env.PACTOX_CACHE_DIR, `v${version}`, targetInfo.target, targetInfo.bin);
+  }
+
+  const vendorRoot = path.join(packageDir, 'vendor');
+  if (fs.existsSync(vendorRoot) ? isWritableDir(vendorRoot) : isWritableDir(packageDir)) {
+    return path.join(vendorRoot, targetInfo.target, targetInfo.bin);
+  }
+
+  const baseCache =
+    env.XDG_CACHE_HOME && env.XDG_CACHE_HOME.trim() !== ''
+      ? env.XDG_CACHE_HOME
+      : path.join(os.homedir(), '.cache');
+  return path.join(baseCache, 'pactox', `v${version}`, targetInfo.target, targetInfo.bin);
+}
+
+function downloadToFile(rawUrl, destPath, redirectCount = 0) {
+  const parsed = validateDownloadUrl(rawUrl);
+
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      parsed,
+      { headers: { 'User-Agent': `pactox-npm/${DEFAULT_VERSION}` } },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume();
+          if (redirectCount >= MAX_REDIRECTS) {
+            reject(new Error(`Exceeded maximum redirect count (${MAX_REDIRECTS}) while downloading pactox.`));
+            return;
+          }
+          const nextUrl = new URL(res.headers.location, parsed).toString();
+          downloadToFile(nextUrl, destPath, redirectCount + 1).then(resolve, reject);
+          return;
+        }
+
+        if (status !== 200) {
+          res.resume();
+          reject(new Error(`Download failed with HTTP ${status} for ${parsed.hostname}${parsed.pathname}.`));
+          return;
+        }
+
+        let totalBytes = 0;
+        let settled = false;
+        const out = fs.createWriteStream(destPath);
+
+        const fail = (err) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          res.destroy();
+          out.destroy();
+          fs.rmSync(destPath, { force: true });
+          reject(err);
+        };
+
+        res.on('data', (chunk) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_BYTES) {
+            fail(new Error(`Download exceeded maximum allowed size (${MAX_BYTES} bytes).`));
+          }
+        });
+        res.on('error', fail);
+        out.on('error', fail);
+        out.on('finish', () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          out.close((err) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(destPath);
+            }
+          });
+        });
+
+        res.pipe(out);
+      }
+    );
+
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => {
+      req.destroy(new Error(`Download timed out after ${REQUEST_TIMEOUT_MS}ms.`));
+    });
+    req.on('error', reject);
+  });
+}
+
+function extractArchive(archivePath, destDir, ext) {
+  if (ext === 'tar.gz') {
+    const result = spawnSync('tar', ['-xzf', archivePath, '-C', destDir], { stdio: 'pipe' });
+    if (result.error) {
+      throw new Error(`Failed to execute 'tar': ${result.error.message}`);
+    }
+    if (result.status !== 0) {
+      throw new Error(`Failed to extract archive: ${String(result.stderr || '').trim()}`);
+    }
+    return;
+  }
+
+  const tarAttempt = spawnSync('tar', ['-xf', archivePath, '-C', destDir], { stdio: 'pipe' });
+  if (!tarAttempt.error && tarAttempt.status === 0) {
+    return;
+  }
+
+  const psResult = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      'Expand-Archive -Path $env:PACTOX_ZIP_PATH -DestinationPath $env:PACTOX_DEST_DIR -Force',
+    ],
+    {
+      stdio: 'pipe',
+      env: {
+        ...process.env,
+        PACTOX_ZIP_PATH: archivePath,
+        PACTOX_DEST_DIR: destDir,
+      },
+    }
+  );
+  if (psResult.error) {
+    throw new Error(`Failed to extract zip archive: ${psResult.error.message}`);
+  }
+  if (psResult.status !== 0) {
+    throw new Error(`Failed to extract zip archive: ${String(psResult.stderr || '').trim()}`);
+  }
+}
+
+function moveFileAtomic(srcPath, destPath) {
+  try {
+    fs.renameSync(srcPath, destPath);
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      fs.copyFileSync(srcPath, destPath);
+      fs.rmSync(srcPath, { force: true });
+      return;
+    }
+    throw err;
+  }
+}
+
+async function ensureBinary(options = {}) {
+  const env = options.env || process.env;
+  if (env.PACTOX_BINARY_PATH && env.PACTOX_BINARY_PATH.trim() !== '') {
+    const override = path.resolve(env.PACTOX_BINARY_PATH);
+    if (!fs.existsSync(override)) {
+      throw new Error(`PACTOX_BINARY_PATH does not exist: ${override}`);
+    }
+    return override;
+  }
+
+  const version = options.version || DEFAULT_VERSION;
+  const targetInfo = options.targetInfo || resolveTarget();
+  const binaryPath = getCacheBinaryPath({
+    version,
+    targetInfo,
+    env,
+    packageDir: options.packageDir || PACKAGE_DIR,
+  });
+
+  if (fs.existsSync(binaryPath)) {
+    return binaryPath;
+  }
+
+  const urls = buildReleaseUrls(version, targetInfo);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pactox-npm-'));
+  try {
+    const archivePath = path.join(tmpDir, urls.archive);
+    const checksumsPath = path.join(tmpDir, 'SHA256SUMS');
+    const extractDir = path.join(tmpDir, 'extract');
+    fs.mkdirSync(extractDir, { recursive: true });
+
+    await downloadToFile(urls.archiveUrl, archivePath);
+    await downloadToFile(urls.checksumsUrl, checksumsPath);
+
+    const checksumsText = fs.readFileSync(checksumsPath, 'utf8');
+    const expectedHash = parseSha256Sums(checksumsText, urls.archive);
+    verifySha256(archivePath, expectedHash);
+
+    extractArchive(archivePath, extractDir, targetInfo.ext);
+
+    const extractedBin = path.join(extractDir, targetInfo.bin);
+    if (!fs.existsSync(extractedBin)) {
+      throw new Error(`Extracted archive '${urls.archive}' did not contain '${targetInfo.bin}'.`);
+    }
+
+    const destDir = path.dirname(binaryPath);
+    fs.mkdirSync(destDir, { recursive: true });
+    const stagedPath = path.join(destDir, `.${targetInfo.bin}.tmp.${process.pid}`);
+    fs.copyFileSync(extractedBin, stagedPath);
+    if (process.platform !== 'win32') {
+      fs.chmodSync(stagedPath, 0o755);
+    }
+    moveFileAtomic(stagedPath, binaryPath);
+
+    return binaryPath;
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+module.exports = {
+  ALLOWED_REDIRECT_HOSTS,
+  resolveTarget,
+  buildReleaseUrls,
+  parseSha256Sums,
+  verifySha256,
+  validateDownloadUrl,
+  getCacheBinaryPath,
+  ensureBinary,
+};

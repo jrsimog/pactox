@@ -3,3 +3,10 @@
 *.profraw
 .env
 .DS_Store
+/packaging/npm/vendor
+node_modules
+/packaging/pypi/dist
+/packaging/pypi/build
+*.egg-info
+__pycache__/
+.pytest_cache/
