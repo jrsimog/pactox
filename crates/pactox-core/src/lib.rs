@@ -3,7 +3,9 @@
 //! This crate performs zero filesystem I/O, zero network requests, and requires no
 //! async runtime. It powers contract snapshots, structural diffing with SemVer
 //! inference, multi-LLM JSON Schema compatibility checks, token budget evaluation,
-//! surface security scanning, scoring, and SARIF/Markdown/terminal rendering.
+//! surface security and textual tool-poisoning scanning (`PX-SEC-004`),
+//! multi-server tool-shadowing audits (`PX-SEC-005`), runtime conformance
+//! evaluation (`PX-CONF-001..003`), scoring, and SARIF/Markdown/terminal rendering.
 
 pub mod compat;
 pub mod conformance;

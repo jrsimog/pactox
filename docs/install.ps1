@@ -20,7 +20,7 @@ if ($VersionInput -eq 'latest') {
     $Normalized = $VersionInput.TrimStart('v')
     $VersionTag = "v$Normalized"
     if ($VersionTag -notmatch '^v\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') {
-        throw "Invalid PACTOX_VERSION '$VersionInput'. Expected 'latest' or semver such as '0.2.0' or 'v0.2.0'."
+        throw "Invalid PACTOX_VERSION '$VersionInput'. Expected 'latest' or semver such as '0.3.0' or 'v0.3.0'."
     }
     $BaseUrl = "https://github.com/$Repo/releases/download/$VersionTag"
 }

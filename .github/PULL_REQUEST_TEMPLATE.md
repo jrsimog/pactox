@@ -21,4 +21,4 @@ Describe what this change does and why.
 
 ## Docs Parity
 
-- [ ] `README.md` and `docs/index.html` updated if public rules, flags, or Action inputs changed
+- [ ] `README.md`, `docs/index.html`, `server.json`, `packaging/npm`, and `packaging/pypi` updated if public rules, flags, versions, or Action inputs changed

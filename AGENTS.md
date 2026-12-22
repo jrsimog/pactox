@@ -4,9 +4,9 @@ Pactox is a modular Rust 2024 workspace (MSRV 1.95) implementing an offline-firs
 
 ## Architecture Boundaries
 
-- `crates/pactox-core`: pure domain logic only. No `tokio`, no filesystem I/O, no network, no `clap`.
-- `crates/pactox-transport`: async edge boundary for `stdio`, Streamable HTTP, credential redaction, and safe read-only smoke selection.
-- `crates/pactox-cli`: thin `clap` binary (`pactox`) with granular CI exit codes (`0`, `2`, `10`, `11`, `12`, `13`).
+- `crates/pactox-core`: pure domain logic only. No `tokio`, no filesystem I/O, no network, no `clap`. Includes multi-server shadowing (`PX-SEC-005`), textual tool-poisoning (`PX-SEC-004`), and conformance evaluation (`PX-CONF-001..003`).
+- `crates/pactox-transport`: async edge boundary for `stdio`, Streamable HTTP/SSE, credential redaction, safe read-only smoke selection, and runtime conformance probes.
+- `crates/pactox-cli`: thin `clap` binary (`pactox`) with `scan`, `mcp`, `demo`, and granular CI exit codes (`0`, `2`, `10`, `11`, `12`, `13`, `14`).
 
 ## Engineering Standards
 

@@ -4,7 +4,9 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `0.1.x` | Yes |
+| `0.3.x` | Yes |
+| `0.2.x` | Security fixes |
+| `0.1.x` | No |
 
 ## Reporting a Vulnerability
 
@@ -28,7 +30,8 @@ Security reports are welcome for:
 - Subprocess handling, argument parsing, timeouts, or credential redaction in `pactox-transport`
 - Report sanitization (Markdown, SARIF 2.1.0) or rule bypasses in `pactox-core`
 - Shell injection, checksum verification, or permission issues in `action.yml` and CI workflows
-- Configuration parsing and CLI exit-code enforcement in `pactox-cli`
+- Configuration parsing, `pactox mcp` stdio server, and CLI exit-code enforcement in `pactox-cli`
+- Shell installers (`docs/install.sh`, `docs/install.ps1`) and binary wrappers (`packaging/npm`, `packaging/pypi`)
 
 ## Response Expectations
 
@@ -38,4 +41,4 @@ Security reports are welcome for:
 
 ## Privacy and Offline Guarantees
 
-`pactox` is offline-first by default: it sends zero telemetry and makes no external network calls unless explicitly invoked against a remote MCP endpoint or inside GitHub Actions to fetch release binaries.
+`pactox` is offline-first by default: it sends zero telemetry and makes no external network calls unless explicitly invoked against a remote MCP endpoint, inside GitHub Actions, or via installers/wrappers fetching checksum-verified release binaries. The built-in `pactox mcp` server runs strictly locally over `stdio` with read-only tools and zero outbound network calls.

@@ -20,7 +20,7 @@ validate_version() {
       normalized="${1#v}"
       version_tag="v${normalized}"
       if ! printf '%s' "$version_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
-        fail "invalid PACTOX_VERSION '$1'. Expected 'latest' or semver such as '0.2.0' or 'v0.2.0'."
+        fail "invalid PACTOX_VERSION '$1'. Expected 'latest' or semver such as '0.3.0' or 'v0.3.0'."
       fi
       printf '%s' "$version_tag"
       ;;

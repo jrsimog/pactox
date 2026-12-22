@@ -8,9 +8,10 @@
 
 **Prove your MCP contract before you ship.**
 
-All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdio` and Streamable HTTP/SSE capture (with legacy HTTP+SSE fallback), live read-only `smoke --execute`, canonical contract lockfiles, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, anti-rug-pull security checks, sanitized sticky PR comments, and SARIF 2.1.0 CI gates in a single static binary.
+All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdio` and Streamable HTTP/SSE capture (with legacy HTTP+SSE fallback), multi-server `mcp.json` scanning with cross-server shadowing detection, live read-only `smoke --execute --conformance`, a built-in read-only `pactox mcp` server, canonical contract lockfiles, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, anti-rug-pull and tool-poisoning security checks, sanitized sticky PR comments, and SARIF 2.1.0 CI gates in a single static binary.
 
 [![CI](https://github.com/jrsimog/pactox/actions/workflows/ci.yml/badge.svg)](https://github.com/jrsimog/pactox/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jrsimog/pactox/badge)](https://scorecard.dev/viewer/?uri=github.com/jrsimog/pactox)
 [![Release](https://img.shields.io/github/v/release/jrsimog/pactox?include_prereleases&sort=semver)](https://github.com/jrsimog/pactox/releases)
 [![Crates.io](https://img.shields.io/crates/v/pactox.svg)](https://crates.io/crates/pactox)
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-pactox-2088FF.svg?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/pactox)
@@ -60,8 +61,8 @@ jobs:
   pactox:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: jrsimog/pactox@v0.2.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jrsimog/pactox@v0.3.0
         with:
           stdio: './target/release/my-mcp-server mcp'
 ```
@@ -72,9 +73,18 @@ The Action also supports `http` and `headers` for remote MCP endpoints, plus `co
 
 ### Install Locally
 
-Install from `crates.io`, `cargo-binstall`, Homebrew, GHCR, or download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS` and SLSA provenance) from [GitHub Releases](https://github.com/jrsimog/pactox/releases):
+Install with a single shell command (no Rust toolchain required, SHA-256 verified), from `crates.io`, `cargo-binstall`, Homebrew, GHCR, or download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS` and SLSA provenance) from [GitHub Releases](https://github.com/jrsimog/pactox/releases):
 
 ```bash
+# Shell installer (Linux & macOS, SHA-256 verified)
+curl -fsSL https://jrsimog.github.io/pactox/install.sh | sh
+
+# PowerShell installer (Windows x86_64, SHA-256 verified)
+powershell -ExecutionPolicy Bypass -c "irm https://jrsimog.github.io/pactox/install.ps1 | iex"
+
+# Try it instantly with zero config or server
+pactox demo
+
 # Cargo (crates.io)
 cargo install pactox
 
@@ -85,10 +95,26 @@ cargo binstall pactox
 brew install jrsimog/tap/pactox
 
 # Minimal distroless container (multi-arch linux/amd64, linux/arm64)
-docker pull ghcr.io/jrsimog/pactox:0.2.0
+docker pull ghcr.io/jrsimog/pactox:0.3.0
 ```
 
 You can also install from the [GitHub Marketplace Action](https://github.com/marketplace/actions/pactox) or build the container locally from [`Dockerfile`](./Dockerfile).
+
+### Multi-Server Scan, Conformance, and Built-in MCP Server
+
+```bash
+# Instant offline showcase scorecard (zero config or external server)
+pactox demo
+
+# Audit every enabled server in .mcp.json, Claude Desktop, Cursor, or VS Code configs
+pactox scan --mcp-config .mcp.json
+
+# Run safe read-only smoke tests plus runtime conformance probes (PX-CONF-001..003)
+pactox smoke --stdio "./target/release/my-mcp-server mcp" --execute --conformance
+
+# Expose pactox's 4 read-only audit tools over stdio (listed in server.json)
+pactox mcp
+```
 
 ---
 
@@ -139,6 +165,7 @@ warn_per_tool = 350
 unicode_scan = true
 ansi_scan = true
 annotation_audit = true
+prompt_injection_scan = true
 fail_on = "high"
 
 [diff]
@@ -149,6 +176,7 @@ baseline_mode = false
 [smoke]
 timeout_seconds = 10
 read_only_only = true
+check_conformance = false
 ```
 
 Add `"openai-strict"` to `providers` (or pass `--providers openai-strict`) when targeting OpenAI strict structured outputs.
@@ -162,7 +190,7 @@ Teams shipping MCP servers face four failure modes that standard unit tests miss
 1. **Silent breaking changes:** Removing a tool, adding a required parameter, tightening nested enums, changing `outputSchema`, removing resources or prompts, or relaxing `ToolAnnotations` breaks downstream agents with no SemVer warning.
 2. **Cross-provider schema rejections:** A JSON Schema that works in Claude Code can silently fail in **Gemini** (`$ref`, `additionalProperties`), **OpenAI strict mode** (opt-in `openai-strict` requiring `additionalProperties: false`), **Cursor**, or **VS Code**.
 3. **Unbounded context token tax:** Verbose descriptions and bloated schemas are injected into **every single LLM turn**, degrading latency and tool-selection accuracy before the user even writes a prompt.
-4. **Metadata poisoning and annotation drift:** Invisible Unicode tags, variation selectors, raw ANSI sequences (including inside JSON schemas), description edits, and `readOnlyHint: true` on mutating tools slip past human PR reviews.
+4. **Metadata poisoning, shadowing, and annotation drift:** Invisible Unicode tags, variation selectors, raw ANSI sequences (including inside JSON schemas), textual prompt-injection directives (`PX-SEC-004`), cross-server tool shadowing across client configs (`PX-SEC-005`), description edits, and `readOnlyHint: true` on mutating tools slip past human PR reviews.
 
 `pactox` replaces fragmented Node and Python scripts with **one deterministic Rust binary** built as the `oasdiff` + `buf` equivalent for MCP.
 
@@ -240,16 +268,20 @@ flowchart TD
 pactox/
 ├── Cargo.toml                  # Rust 2024 workspace, MSRV 1.95, strict lints
 ├── action.yml                  # Composite GitHub Action (Marketplace-ready)
+├── server.json                 # Official MCP Registry manifest (io.github.jrsimog/pactox)
 ├── Dockerfile                  # Minimal distroless container image
 ├── SECURITY.md                 # Vulnerability disclosure policy
 ├── deny.toml                   # Cargo Deny supply-chain policy
 ├── crates/
-│   ├── pactox-core/            # Pure domain logic: model, diff, compat, tokens, security, score, report
-│   ├── pactox-transport/       # Live stdio, Streamable HTTP/SSE, credential redaction, read-only smoke execution
-│   └── pactox-cli/             # Thin clap binary (`pactox`) with .pactox.toml loader and CI exit codes
-├── packaging/homebrew/         # Homebrew formula template and SHA-256 renderer script
-├── docs/                       # Static landing page for GitHub Pages
-└── .github/workflows/          # ci.yml (3-OS), release.yml (5 targets + SLSA), docker.yml, pages.yml, bench.yml
+│   ├── pactox-core/            # Pure domain logic: model, diff, compat, tokens, security, multi, conformance, score, report
+│   ├── pactox-transport/       # Live stdio, Streamable HTTP/SSE, credential redaction, read-only smoke & conformance probes
+│   └── pactox-cli/             # Thin clap binary (`pactox`) with scan, mcp server, demo, .pactox.toml loader, and CI exit codes
+├── packaging/
+│   ├── homebrew/               # Homebrew formula template and SHA-256 renderer script
+│   ├── npm/                    # Zero-dependency npm binary wrapper package
+│   └── pypi/                   # Zero-dependency PyPI binary wrapper package
+├── docs/                       # Static landing page, install.sh, and install.ps1 for GitHub Pages
+└── .github/workflows/          # ci.yml (3-OS), release.yml (5 targets + SLSA), docker.yml, scorecard.yml, pages.yml, bench.yml
 ```
 
 ---
@@ -292,8 +324,13 @@ Every rule maps to a verifiable protocol requirement, provider validator restric
 | `PX-SEC-001` | security | critical | Invisible Unicode (tags, variation selectors, zero-width, BiDi) on any surface |
 | `PX-SEC-002` | security | high | Raw ANSI escape byte (`0x1B`) in metadata or JSON schema strings |
 | `PX-SEC-003` | security | medium | Description text changed between snapshots (even with schema edits) |
+| `PX-SEC-004` | security | high | Textual prompt injection or tool poisoning directive in metadata or schemas |
+| `PX-SEC-005` | security | high | Cross-server tool name collision or shadowing across an MCP client config |
 | `PX-ANN-001` | annotations | high | Mutating tool name marked `readOnlyHint: true` |
 | `PX-ANN-002` | annotations | low | Mutating tool name omits `ToolAnnotations` |
+| `PX-CONF-001` | conformance | high | Server accepted unknown tool call without returning an error |
+| `PX-CONF-002` | conformance | medium | Server accepted type-mismatched required arguments without validation error |
+| `PX-CONF-003` | conformance | medium | Server error response leaked stack trace or host filesystem path |
 
 ---
 
@@ -308,7 +345,10 @@ Every rule maps to a verifiable protocol requirement, provider validator restric
 | `pactox diff [--base <file>] --head <file> \| --head-stdio <cmd> \| --head-http <url> [-H <Name: Value>]` | Diff two contracts and infer SemVer bump |
 | `pactox compat --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--providers <list>]` | Validate schemas against configured provider profiles |
 | `pactox check --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--baseline <file>] [--baseline-mode] [--sarif-out <file>] [--markdown-out <file>]` | Full audit, scorecard, and formatted report |
-| `pactox smoke --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--execute] [--format terminal\|json]` | List tools eligible for read-only smoke execution, or invoke them live with schema `const`/`default` values when `--execute` is set |
+| `pactox scan --mcp-config <file> [--timeout <secs>] [--providers <list>] [--fail-on <sev>] [--sarif-out <file>] [--markdown-out <file>]` | Audit all enabled servers in `.mcp.json`, Claude Desktop, Cursor, or VS Code configs and detect tool shadowing |
+| `pactox smoke --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--execute] [--conformance] [--format terminal\|json]` | List or invoke read-only tools live with schema `const`/`default` values, plus optional `PX-CONF-001..003` conformance probes |
+| `pactox mcp` | Run a read-only MCP `stdio` server exposing `audit_snapshot`, `diff_contracts`, `check_compat`, and `explain_rule` |
+| `pactox demo [--format terminal\|markdown\|json\|sarif]` | Run a zero-configuration offline demonstration scorecard in under one second |
 | `pactox explain <RULE_ID>` | Print rationale and remediation for a rule |
 
 All reporting commands support `--format terminal|markdown|json|sarif`. `pactox diff --format json` includes `semver_bump` and structured `changes` alongside `scorecard`, `tokens`, and `findings`. The composite GitHub Action runs on Linux, macOS, and Windows runners.
@@ -323,6 +363,7 @@ All reporting commands support `--format terminal|markdown|json|sarif`. `pactox 
 | `11` | Multi-provider compatibility defect detected |
 | `12` | Token budget ceiling or PR delta exceeded |
 | `13` | Security finding or `ToolAnnotations` violation meeting `fail_on` threshold |
+| `14` | Runtime conformance or error-leakage finding detected during `smoke --execute --conformance` |
 
 ---
 
@@ -332,7 +373,10 @@ All reporting commands support `--format terminal|markdown|json|sarif`. `pactox 
 - **Strict Rust safety:** Workspace enforces `unsafe_code = "forbid"`, `unwrap_used = "deny"`, `expect_used = "deny"`, `dbg_macro = "deny"`, and `missing_docs = "warn"`.
 - **Bounded `stdio` and HTTP/SSE transport:** Lines and response bodies capped at 16 MiB, pagination capped at 100 pages, per-operation timeouts, concurrent `stderr` drain, `kill_on_drop(true)` subprocess cleanup, HTTP redirects disabled (`Policy::none()`), and strict same-origin validation on legacy SSE `endpoint` events.
 - **Credential redaction:** `pactox-transport::redact_argv` masks sensitive flag values, header values (`Authorization`, `X-API-Key`, `Cookie`, etc.), and URL authority credentials while preserving `@` in paths and queries. HTTP transport errors strip URLs with `reqwest::Error::without_url()`.
-- **Safe smoke defaults:** Only tools explicitly marked `readOnlyHint: true` are selected by default, and `--execute` only calls tools whose required parameters provide `const` or `default` values in the schema.
+- **Safe smoke and conformance probes:** Only tools explicitly marked `readOnlyHint: true` are selected by default, `--execute` only calls tools whose required parameters provide `const` or `default` values in the schema, and `--conformance` checks unknown-tool handling (`PX-CONF-001`), type-mismatched argument rejection (`PX-CONF-002`), and error-leakage hygiene (`PX-CONF-003`).
+- **Deterministic poisoning and shadowing checks:** `PX-SEC-004` scans metadata and JSON schemas offline for high-signal prompt-injection directives, and `pactox scan --mcp-config` detects cross-server tool collisions (`PX-SEC-005`).
+- **Bounded read-only `pactox mcp` server:** Accepts `stdio` JSON-RPC frames capped at 16 MiB, exposes only read-only tools (`readOnlyHint: true`), and makes zero outbound network calls.
+- **Verified installers and wrappers:** `docs/install.sh`, `docs/install.ps1`, `packaging/npm`, and `packaging/pypi` validate HTTPS GitHub release hosts and verify `SHA256SUMS` before executing the native binary.
 - **Report sanitization:** Markdown summaries neutralize standalone `@mentions`, HTML angle brackets, and table delimiters without invisible Unicode characters.
 - **Vulnerability reporting:** See [`SECURITY.md`](./SECURITY.md) for disclosure instructions and supported versions.
 
@@ -341,7 +385,8 @@ All reporting commands support `--format terminal|markdown|json|sarif`. `pactox 
 ## Roadmap
 
 - **v0.1.0:** Modular Rust 2024 workspace, live `stdio` MCP capture with pagination and timeouts, `pactox init --github-workflow` onboarding, `.pactox.toml` configuration loading, canonical `mcp.lock.json` hashing, recursive `diff` + SemVer (including JSON `semver_bump`/`changes`), multi-LLM compat matrix with opt-in `openai-strict`, token budgets with `warn_per_tool`, Unicode/ANSI/`ToolAnnotations` scanner across all surfaces, Terminal/Markdown/JSON/SARIF 2.1.0 with `driver.rules`, Criterion benchmarks (`bench.yml`), cross-OS GitHub Action (`action.yml`), multi-OS CI, release pipeline (5 targets + `SHA256SUMS` + SLSA provenance), and GitHub Pages.
-- **v0.2.0 (Current release):** Streamable HTTP and legacy HTTP+SSE live capture (with redirect blocking and same-origin SSE validation), live read-only `smoke --execute`, `Cargo.toml`-based version resolution for SHA-pinned Actions, sanitized sticky PR comments, published on [`crates.io`](https://crates.io/crates/pactox) (`pactox-core`, `pactox-transport`, `pactox`) with `cargo-binstall` metadata, [GitHub Marketplace](https://github.com/marketplace/actions/pactox), Homebrew tap ([`jrsimog/homebrew-tap`](https://github.com/jrsimog/homebrew-tap)), minimal distroless GHCR image (`ghcr.io/jrsimog/pactox:0.2.0`), `SECURITY.md`, and full Apache-2.0 text.
+- **v0.2.0:** Streamable HTTP and legacy HTTP+SSE live capture (with redirect blocking and same-origin SSE validation), live read-only `smoke --execute`, `Cargo.toml`-based version resolution for SHA-pinned Actions, sanitized sticky PR comments, published on [`crates.io`](https://crates.io/crates/pactox) (`pactox-core`, `pactox-transport`, `pactox`) with `cargo-binstall` metadata, [GitHub Marketplace](https://github.com/marketplace/actions/pactox), Homebrew tap ([`jrsimog/homebrew-tap`](https://github.com/jrsimog/homebrew-tap)), minimal distroless GHCR image (`ghcr.io/jrsimog/pactox:0.2.0`), `SECURITY.md`, and full Apache-2.0 text.
+- **v0.3.0 (Current release):** Deterministic textual tool-poisoning detector (`PX-SEC-004`), multi-server `mcp.json` scanner with cross-server shadowing detection (`pactox scan --mcp-config`, `PX-SEC-005`), built-in read-only MCP `stdio` server (`pactox mcp`) with Official MCP Registry manifest (`server.json`), runtime conformance and error-leakage probes (`smoke --execute --conformance`, `PX-CONF-001..003`, exit code `14`), zero-config `pactox demo`, OpenSSF Scorecard workflow, SHA-256 verified `install.sh` / `install.ps1` shell installers, zero-dependency `packaging/npm` and `packaging/pypi` wrapper packages, and SHA-pinned GitHub Actions.
 - **Future:** Optional BYOK semantic collision crate (`pactox-ai`) and optional serverless GitHub App (Cloudflare Workers Rust/WASM) if demand warrants it.
 
 ---

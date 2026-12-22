@@ -1,6 +1,6 @@
 {
   "name": "pactox",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "mcpName": "io.github.jrsimog/pactox",
   "description": "All-in-one Rust auditor for MCP contracts, multi-LLM schema compatibility, token budgets, and surface security.",
   "license": "MIT OR Apache-2.0",

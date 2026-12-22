@@ -346,15 +346,15 @@
 
       if (centerKicker) centerKicker.textContent = `${total} / ${total} VERIFIED`;
       if (centerMain) {
-        centerMain.textContent = "ALL 17 GATES PASS";
+        centerMain.textContent = `ALL ${total} GATES PASS`;
         centerMain.className = "radar-center-main is-pass";
       }
-      if (spotId) spotId.textContent = "ALL 17 RULES";
-      if (spotFamily) spotFamily.textContent = "5 families";
+      if (spotId) spotId.textContent = `ALL ${total} RULES`;
+      if (spotFamily) spotFamily.textContent = "6 families";
       setSevBadge(spotSev, "✓ Pass", "sev-low");
       if (spotDesc) {
         spotDesc.textContent =
-          "All 17 deterministic contract, compatibility, token, and security gates verified with 0 blocking findings.";
+          `All ${total} deterministic contract, compatibility, token, security, and conformance gates verified with 0 blocking findings.`;
       }
       if (spotCmd) spotCmd.textContent = "$ pactox explain PX-BRK-001";
       if (countEl && currentFilter === "all") {

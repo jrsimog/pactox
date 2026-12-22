@@ -58,11 +58,11 @@ class InstallerTests(unittest.TestCase):
             resolve_target("FreeBSD", "amd64")
 
     def test_build_release_urls_pins_semver_tag(self) -> None:
-        urls = build_release_urls("0.2.0", resolve_target("Linux", "x86_64"))
-        self.assertEqual(urls["tag"], "v0.2.0")
+        urls = build_release_urls(__version__, resolve_target("Linux", "x86_64"))
+        self.assertEqual(urls["tag"], f"v{__version__}")
         self.assertEqual(
             urls["archive_url"],
-            "https://github.com/jrsimog/pactox/releases/download/v0.2.0/pactox-x86_64-unknown-linux-gnu.tar.gz",
+            f"https://github.com/jrsimog/pactox/releases/download/v{__version__}/pactox-x86_64-unknown-linux-gnu.tar.gz",
         )
         with self.assertRaises(ValueError):
             build_release_urls("latest", resolve_target("Linux", "x86_64"))
@@ -102,7 +102,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_validate_download_url_enforces_https_and_allowlist(self) -> None:
         for host in ALLOWED_REDIRECT_HOSTS:
-            url = f"https://{host}/jrsimog/pactox/releases/download/v0.2.0/file"
+            url = f"https://{host}/jrsimog/pactox/releases/download/v{__version__}/file"
             self.assertEqual(validate_download_url(url), url)
         with self.assertRaisesRegex(ValueError, "non-HTTPS"):
             validate_download_url("http://github.com/jrsimog/pactox")
@@ -112,13 +112,13 @@ class InstallerTests(unittest.TestCase):
     def test_get_cache_binary_path_honors_env_override(self) -> None:
         custom = Path(tempfile.gettempdir()) / "pactox-custom-cache"
         resolved = get_cache_binary_path(
-            version="0.2.0",
+            version=__version__,
             target_info=resolve_target("Linux", "x86_64"),
             env={"PACTOX_CACHE_DIR": str(custom)},
         )
         self.assertEqual(
             resolved,
-            custom / "v0.2.0" / "x86_64-unknown-linux-gnu" / "pactox",
+            custom / f"v{__version__}" / "x86_64-unknown-linux-gnu" / "pactox",
         )
 
     def test_versions_match_workspace_cargo_toml(self) -> None:
@@ -137,6 +137,10 @@ class InstallerTests(unittest.TestCase):
 
         self.assertEqual(__version__, workspace_version)
         self.assertEqual(py_match.group(1), workspace_version)
+
+        import json
+        server_json = json.loads((REPO_ROOT / "server.json").read_text(encoding="utf-8"))
+        self.assertEqual(server_json["version"], workspace_version)
 
     def test_licenses_match_repo_root(self) -> None:
         for name in ("LICENSE-MIT", "LICENSE-APACHE"):

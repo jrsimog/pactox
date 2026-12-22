@@ -2,10 +2,11 @@
 
 Zero-dependency npm wrapper for the official **pactox** static Rust binary: an offline-first auditor for Model Context Protocol (MCP) servers.
 
+- 22 deterministic contract, compatibility, token, security, annotation, and conformance rules
 - Live `stdio` and Streamable HTTP/SSE capture (with legacy HTTP+SSE fallback)
-- Canonical `mcp.lock.json` lockfiles and breaking-change diffs with SemVer advice
-- Multi-LLM JSON Schema compatibility checks (`claude`, `gemini`, `openai`, `openai-strict`, `cursor`, `vscode`)
-- PR token budgets, anti-rug-pull security scans, and SARIF 2.1.0 output
+- Multi-server `pactox scan --mcp-config` with cross-server shadowing detection (`PX-SEC-005`)
+- Safe `pactox smoke --execute --conformance` probes (`PX-CONF-001..003`) and zero-config `pactox demo`
+- Built-in read-only MCP `stdio` server (`pactox mcp`) and SARIF 2.1.0 output
 
 ## Usage
 

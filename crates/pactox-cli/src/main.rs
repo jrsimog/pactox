@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Run pactox
-        uses: jrsimog/pactox@v0.2.0
+        uses: jrsimog/pactox@v0.3.0
         with:
           stdio: './target/release/my-mcp-server mcp'
           sarif-output: pactox.sarif

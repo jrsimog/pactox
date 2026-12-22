@@ -1,8 +1,8 @@
 //! Transport boundary for `pactox`.
 //!
 //! Provides live `stdio` and Streamable HTTP/SSE MCP contract capture,
-//! credential redaction, and safe read-only smoke execution isolated from
-//! `pactox-core`.
+//! credential redaction, safe read-only smoke execution, and runtime
+//! conformance probes (`PX-CONF-001..003`) isolated from `pactox-core`.
 
 pub mod error;
 pub mod http;

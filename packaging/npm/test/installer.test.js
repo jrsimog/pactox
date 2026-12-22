@@ -56,15 +56,15 @@ test('resolveTarget rejects unsupported platforms with cargo guidance', () => {
 });
 
 test('buildReleaseUrls pins strictly to v-prefixed semver tag', () => {
-  const urls = buildReleaseUrls('0.2.0', resolveTarget('linux', 'x64'));
-  assert.equal(urls.tag, 'v0.2.0');
+  const urls = buildReleaseUrls(PKG_VERSION, resolveTarget('linux', 'x64'));
+  assert.equal(urls.tag, `v${PKG_VERSION}`);
   assert.equal(
     urls.archiveUrl,
-    'https://github.com/jrsimog/pactox/releases/download/v0.2.0/pactox-x86_64-unknown-linux-gnu.tar.gz'
+    `https://github.com/jrsimog/pactox/releases/download/v${PKG_VERSION}/pactox-x86_64-unknown-linux-gnu.tar.gz`
   );
   assert.equal(
     urls.checksumsUrl,
-    'https://github.com/jrsimog/pactox/releases/download/v0.2.0/SHA256SUMS'
+    `https://github.com/jrsimog/pactox/releases/download/v${PKG_VERSION}/SHA256SUMS`
   );
   assert.throws(() => buildReleaseUrls('latest', resolveTarget('linux', 'x64')));
 });
@@ -101,7 +101,7 @@ test('verifySha256 accepts matching digest and rejects tampered payload', () => 
 
 test('validateDownloadUrl enforces HTTPS and allowed GitHub hosts', () => {
   for (const host of ALLOWED_REDIRECT_HOSTS) {
-    const url = validateDownloadUrl(`https://${host}/jrsimog/pactox/releases/download/v0.2.0/file`);
+    const url = validateDownloadUrl(`https://${host}/jrsimog/pactox/releases/download/v${PKG_VERSION}/file`);
     assert.equal(url.hostname, host);
   }
   assert.throws(() => validateDownloadUrl('http://github.com/jrsimog/pactox'), /non-HTTPS/);
@@ -111,13 +111,13 @@ test('validateDownloadUrl enforces HTTPS and allowed GitHub hosts', () => {
 test('getCacheBinaryPath honors PACTOX_CACHE_DIR precedence', () => {
   const customCache = path.join(os.tmpdir(), 'custom-pactox-cache');
   const resolved = getCacheBinaryPath({
-    version: '0.2.0',
+    version: PKG_VERSION,
     targetInfo: resolveTarget('linux', 'x64'),
     env: { PACTOX_CACHE_DIR: customCache },
   });
   assert.equal(
     resolved,
-    path.join(customCache, 'v0.2.0', 'x86_64-unknown-linux-gnu', 'pactox')
+    path.join(customCache, `v${PKG_VERSION}`, 'x86_64-unknown-linux-gnu', 'pactox')
   );
 });
 
@@ -126,6 +126,9 @@ test('npm package version matches workspace Cargo.toml', () => {
   const match = cargoToml.match(/^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
   assert.ok(match, 'workspace version not found in Cargo.toml');
   assert.equal(PKG_VERSION, match[1]);
+
+  const serverJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'server.json'), 'utf8'));
+  assert.equal(serverJson.version, match[1]);
 });
 
 test('npm LICENSE files match repository root', () => {
