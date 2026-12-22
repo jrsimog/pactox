@@ -16,6 +16,7 @@ use crate::protocol::redact_url_credentials;
 const MAX_AI_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_AI_PROMPT_BYTES: usize = 128 * 1024;
 const MAX_TOOL_DESC_BYTES: usize = 2048;
+const MAX_JSON_CANDIDATES: usize = 64;
 
 const SYSTEM_PROMPT: &str = "You are a strict Model Context Protocol (MCP) security auditor. \
 Inspect the provided JSON list of MCP tools for ONLY two concrete defects:\n\
@@ -550,16 +551,8 @@ fn parse_findings_envelope(raw_text: &str) -> Result<Value, TransportError> {
         search = &body[end_fence + 3..];
     }
 
-    for (start, ch) in raw_text.char_indices() {
-        if ch != '{' {
-            continue;
-        }
-        if let Some(candidate) = extract_balanced_object(raw_text, start)
-            && let Ok(val) = serde_json::from_str::<Value>(candidate)
-            && val.get("findings").and_then(Value::as_array).is_some()
-        {
-            return Ok(val);
-        }
+    if let Some(val) = find_findings_object(raw_text) {
+        return Ok(val);
     }
 
     match direct_parse {
@@ -570,12 +563,13 @@ fn parse_findings_envelope(raw_text: &str) -> Result<Value, TransportError> {
     }
 }
 
-fn extract_balanced_object(text: &str, start: usize) -> Option<&str> {
-    let bytes = text.as_bytes();
-    let mut depth = 0usize;
+fn find_findings_object(text: &str) -> Option<Value> {
+    let mut stack = Vec::new();
     let mut in_string = false;
     let mut escaped = false;
-    for (rel, &b) in bytes[start..].iter().enumerate() {
+    let mut attempts = 0usize;
+
+    for (idx, &b) in text.as_bytes().iter().enumerate() {
         if in_string {
             if escaped {
                 escaped = false;
@@ -587,12 +581,22 @@ fn extract_balanced_object(text: &str, start: usize) -> Option<&str> {
             continue;
         }
         match b {
-            b'"' => in_string = true,
-            b'{' => depth += 1,
+            b'"' if !stack.is_empty() => in_string = true,
+            b'{' => stack.push(idx),
             b'}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(&text[start..=start + rel]);
+                if let Some(start) = stack.pop() {
+                    let candidate = &text[start..=idx];
+                    if candidate.contains("\"findings\"") {
+                        attempts += 1;
+                        if let Ok(val) = serde_json::from_str::<Value>(candidate)
+                            && val.get("findings").and_then(Value::as_array).is_some()
+                        {
+                            return Some(val);
+                        }
+                        if attempts >= MAX_JSON_CANDIDATES {
+                            return None;
+                        }
+                    }
                 }
             }
             _ => {}
@@ -777,5 +781,19 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn find_findings_object_handles_many_unclosed_braces_in_linear_time() {
+        let prefix = "{".repeat(100_000);
+        assert!(parse_ai_findings(&prefix).is_err());
+
+        let with_payload = format!(
+            "{prefix}{}",
+            r#"{"findings":[{"rule":"PX-AI-001","target":"tool:x","message":"bad"}]}"#
+        );
+        let findings = parse_ai_findings(&with_payload).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id.0, "PX-AI-001");
     }
 }
