@@ -12,6 +12,9 @@ All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdi
 
 [![CI](https://github.com/jrsimog/pactox/actions/workflows/ci.yml/badge.svg)](https://github.com/jrsimog/pactox/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jrsimog/pactox?include_prereleases&sort=semver)](https://github.com/jrsimog/pactox/releases)
+[![Crates.io](https://img.shields.io/crates/v/pactox.svg)](https://crates.io/crates/pactox)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-pactox-2088FF.svg?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/pactox)
+[![GHCR](https://img.shields.io/badge/ghcr.io-pactox-2496ED.svg?logo=docker&logoColor=white)](https://github.com/jrsimog/pactox/pkgs/container/pactox)
 [![Docs](https://img.shields.io/badge/docs-github%20pages-cc5028.svg)](https://jrsimog.github.io/pactox/)
 [![Rust MSRV](https://img.shields.io/badge/MSRV-1.95%20%7C%20Edition%202024-orange.svg?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](./LICENSE-MIT)
@@ -69,19 +72,23 @@ The Action also supports `http` and `headers` for remote MCP endpoints, plus `co
 
 ### Install Locally
 
-Download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS` and SLSA provenance) from [GitHub Releases](https://github.com/jrsimog/pactox/releases), or build from source:
+Install from `crates.io`, `cargo-binstall`, Homebrew, GHCR, or download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS` and SLSA provenance) from [GitHub Releases](https://github.com/jrsimog/pactox/releases):
 
 ```bash
-cargo install --git https://github.com/jrsimog/pactox --bin pactox
+# Cargo (crates.io)
+cargo install pactox
+
+# Prebuilt binary via cargo-binstall
+cargo binstall pactox
+
+# Homebrew (macOS & Linux)
+brew install jrsimog/tap/pactox
+
+# Minimal distroless container (multi-arch linux/amd64, linux/arm64)
+docker pull ghcr.io/jrsimog/pactox:0.2.0
 ```
 
-You can also build the minimal distroless container image locally (multi-arch `ghcr.io/jrsimog/pactox` images are published automatically on `v*` tags via [`.github/workflows/docker.yml`](./.github/workflows/docker.yml)):
-
-```bash
-docker build -t pactox .
-```
-
-The repository also ships `[package.metadata.binstall]` metadata for `cargo-binstall` and a Homebrew formula template in [`packaging/homebrew/pactox.rb`](./packaging/homebrew/pactox.rb).
+You can also install from the [GitHub Marketplace Action](https://github.com/marketplace/actions/pactox) or build the container locally from [`Dockerfile`](./Dockerfile).
 
 ---
 
@@ -334,9 +341,8 @@ All reporting commands support `--format terminal|markdown|json|sarif`. `pactox 
 ## Roadmap
 
 - **v0.1.0:** Modular Rust 2024 workspace, live `stdio` MCP capture with pagination and timeouts, `pactox init --github-workflow` onboarding, `.pactox.toml` configuration loading, canonical `mcp.lock.json` hashing, recursive `diff` + SemVer (including JSON `semver_bump`/`changes`), multi-LLM compat matrix with opt-in `openai-strict`, token budgets with `warn_per_tool`, Unicode/ANSI/`ToolAnnotations` scanner across all surfaces, Terminal/Markdown/JSON/SARIF 2.1.0 with `driver.rules`, Criterion benchmarks (`bench.yml`), cross-OS GitHub Action (`action.yml`), multi-OS CI, release pipeline (5 targets + `SHA256SUMS` + SLSA provenance), and GitHub Pages.
-- **v0.2.0 (Current release):** Streamable HTTP and legacy HTTP+SSE live capture (with redirect blocking and same-origin SSE validation), live read-only `smoke --execute`, `Cargo.toml`-based version resolution for SHA-pinned Actions, sanitized sticky PR comments, minimal distroless GHCR image (`Dockerfile` + `.github/workflows/docker.yml`), Homebrew formula packaging (`packaging/homebrew/`), `SECURITY.md`, full Apache-2.0 text, and `crates.io` / `cargo-binstall` metadata.
-- **Distribution & Ecosystem:** Publish to `crates.io` + `cargo binstall`, enable GitHub Marketplace listing, create `jrsimog/homebrew-tap`, register in GitHub Developer Program, and build optional BYOK semantic collision crate (`pactox-ai`).
-- **Future:** Optional serverless GitHub App (Cloudflare Workers Rust/WASM) for 1-click installation if demand warrants it.
+- **v0.2.0 (Current release):** Streamable HTTP and legacy HTTP+SSE live capture (with redirect blocking and same-origin SSE validation), live read-only `smoke --execute`, `Cargo.toml`-based version resolution for SHA-pinned Actions, sanitized sticky PR comments, published on [`crates.io`](https://crates.io/crates/pactox) (`pactox-core`, `pactox-transport`, `pactox`) with `cargo-binstall` metadata, [GitHub Marketplace](https://github.com/marketplace/actions/pactox), Homebrew tap ([`jrsimog/homebrew-tap`](https://github.com/jrsimog/homebrew-tap)), minimal distroless GHCR image (`ghcr.io/jrsimog/pactox:0.2.0`), `SECURITY.md`, and full Apache-2.0 text.
+- **Future:** Optional BYOK semantic collision crate (`pactox-ai`) and optional serverless GitHub App (Cloudflare Workers Rust/WASM) if demand warrants it.
 
 ---
 

@@ -789,7 +789,7 @@ Note: `@mentions` wrapped in ticks, HTML escaped, pipes neutralized.</code></pre
             <div class="setup-copy">
               <p class="setup-num">01</p>
               <h3>Lock your contract.</h3>
-              <p>Generate <code>.pactox.toml</code> and <code>.github/workflows/pactox.yml</code> in one command, then capture your canonical SHA-256 baseline over live <code>stdio</code> or <code>--http</code>.</p>
+              <p>Install via <code>crates.io</code>, <code>cargo binstall pactox</code>, <code>brew install jrsimog/tap/pactox</code>, or <code>ghcr.io/jrsimog/pactox:0.2.0</code>, generate <code>.pactox.toml</code> and <code>.github/workflows/pactox.yml</code>, then capture your canonical SHA-256 baseline over live <code>stdio</code> or <code>--http</code>.</p>
               <div class="setup-chips">
                 <span class="setup-chip">No backend</span>
                 <span class="setup-chip">Live stdio</span>
@@ -809,7 +809,7 @@ Note: `@mentions` wrapped in ticks, HTML escaped, pipes neutralized.</code></pre
                   <span class="copy-live" role="status" aria-live="polite"></span>
                 </div>
               </div>
-              <pre role="region" aria-label="Step 1 install and lockfile commands" tabindex="0"><code id="cmd-step1">cargo install --git https://github.com/jrsimog/pactox --bin pactox
+              <pre role="region" aria-label="Step 1 install and lockfile commands" tabindex="0"><code id="cmd-step1">cargo install pactox
 pactox init --github-workflow
 pactox snapshot --stdio "./target/release/my-mcp-server mcp"</code></pre>
             </div>
@@ -1095,9 +1095,13 @@ read_only_only = true</code></pre>
           <h2>Links</h2>
           <ul>
             <li><a href="https://github.com/jrsimog/pactox">GitHub</a></li>
-            <li><a href="https://github.com/jrsimog/pactox/issues">Issues</a></li>
+            <li><a href="https://github.com/marketplace/actions/pactox">GitHub Marketplace</a></li>
+            <li><a href="https://crates.io/crates/pactox">crates.io</a></li>
+            <li><a href="https://github.com/jrsimog/homebrew-tap">Homebrew Tap</a></li>
+            <li><a href="https://github.com/jrsimog/pactox/pkgs/container/pactox">GHCR Container</a></li>
             <li><a href="https://github.com/jrsimog/pactox/releases/tag/v0.2.0">Releases v0.2.0</a></li>
             <li><a href="https://github.com/jrsimog/whatsapp-mcp-rs/pull/9">whatsapp-mcp-rs PR #9</a></li>
+            <li><a href="https://github.com/jrsimog/pactox/issues">Issues</a></li>
             <li><a href="https://github.com/jrsimog/pactox/security">Security</a></li>
           </ul>
         </div>
