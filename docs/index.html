@@ -8,7 +8,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action</title>
-  <meta name="description" content="Offline Rust 2024 auditor for MCP servers: live stdio and Streamable HTTP/SSE capture, read-only smoke execution, breaking-change diffs, multi-LLM schema checks, PR token budgets, sticky PR comments, and SARIF 2.1.0 CI gates.">
+  <meta name="description" content="Offline Rust 2024 auditor for MCP servers: 22 deterministic rules, live stdio and Streamable HTTP/SSE capture, multi-server mcp.json scanning, textual tool-poisoning detection, runtime conformance probes, built-in pactox mcp server, and SARIF 2.1.0 CI gates.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="author" content="José Simó (jrsimog)">
   <meta name="theme-color" content="#0c161a">
@@ -16,7 +16,7 @@
   <meta property="og:site_name" content="pactox">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action">
-  <meta property="og:description" content="Single static Rust binary for MCP live stdio and HTTP/SSE capture, contract diffs, multi-LLM schema compatibility, PR token budgets, surface security, sticky PR comments, and SARIF 2.1.0 CI gates.">
+  <meta property="og:description" content="Single static Rust binary with 22 rules for MCP live stdio and HTTP/SSE capture, multi-server shadowing scans, tool-poisoning detection, runtime conformance probes, pactox mcp server, token budgets, and SARIF 2.1.0 CI gates.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://jrsimog.github.io/pactox/">
   <meta property="og:image" content="https://jrsimog.github.io/pactox/assets/og-card.png">
@@ -26,7 +26,7 @@
   <meta property="og:image:alt" content="PACTOX offline Rust MCP contract auditor with 22 deterministic rules, live stdio capture, and SARIF 2.1.0 CI gates">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action">
-  <meta name="twitter:description" content="Offline Rust 2024 auditor for MCP servers: live stdio and Streamable HTTP/SSE capture, read-only smoke execution, breaking-change diffs, multi-LLM schema checks, PR token budgets, and SARIF 2.1.0 CI gates.">
+  <meta name="twitter:description" content="Offline Rust 2024 auditor for MCP servers: 22 rules, multi-server mcp.json scanning, tool-poisoning detection, runtime conformance probes, built-in pactox mcp server, and SARIF 2.1.0 CI gates.">
   <meta name="twitter:image" content="https://jrsimog.github.io/pactox/assets/og-card.png">
   <meta name="twitter:image:alt" content="PACTOX offline Rust MCP contract auditor with 22 deterministic rules, live stdio capture, and SARIF 2.1.0 CI gates">
   <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon.png">
@@ -58,18 +58,19 @@
         "codeRepository": "https://github.com/jrsimog/pactox",
         "downloadUrl": "https://github.com/jrsimog/pactox/releases/tag/v0.3.0",
         "image": "https://jrsimog.github.io/pactox/assets/og-card.png",
-        "description": "Offline Rust 2024 auditor for Model Context Protocol (MCP) servers featuring live stdio and Streamable HTTP/SSE capture, read-only smoke execution, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, anti-rug-pull security scans, sanitized sticky PR comments, and SARIF 2.1.0 CI gates.",
+        "description": "Offline Rust 2024 auditor for Model Context Protocol (MCP) servers featuring 22 deterministic rules, live stdio and Streamable HTTP/SSE capture, multi-server mcp.json scanning, textual tool-poisoning detection, runtime conformance probes, built-in read-only pactox mcp server, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, sticky PR comments, and SARIF 2.1.0 CI gates.",
         "featureList": [
           "22 deterministic contract, compatibility, token, security, annotation, and conformance rules",
-          "Multi-server mcp.json scanning with cross-server tool shadowing detection and built-in read-only pactox mcp server",
+          "Multi-server mcp.json scanning with cross-server tool shadowing detection (PX-SEC-005)",
+          "Deterministic textual prompt-injection and tool-poisoning detection (PX-SEC-004)",
+          "Safe live read-only smoke execution with runtime conformance and error-leakage probes (PX-CONF-001..003)",
+          "Built-in read-only pactox mcp stdio server and zero-config pactox demo command",
           "Live stdio and Streamable HTTP/SSE capture with legacy SSE fallback, 16 MiB framing cap, redirect blocking, and same-origin checks",
-          "Safe live read-only smoke execution using schema const and default values",
           "Canonical SHA-256 mcp.lock.json contract snapshots and breaking-change diffs",
           "Multi-LLM schema checks for Claude, Gemini, OpenAI, Cursor, and VS Code",
           "PR token budget ceilings and delta gates",
-          "Invisible Unicode smuggling, ANSI escape, and description drift detection",
           "SARIF 2.1.0 output, sanitized GitHub Step Summaries, and opt-in sticky PR comments",
-          "Static binaries with SHA256SUMS and SLSA provenance, distroless Docker image, Homebrew formula, and binstall metadata"
+          "OpenSSF Scorecard, SHA-256 verified install.sh/install.ps1 installers, static binaries with SLSA provenance, distroless Docker image, Homebrew formula, and binstall metadata"
         ]
       },
       {
@@ -209,7 +210,7 @@
               </h1>
 
               <p class="lead lead-muted-dark">
-                Contract governance for Model Context Protocol servers. One static Rust binary captures live <code>stdio</code> and Streamable HTTP/SSE catalogs, blocks breaking diffs with SemVer advice, verifies multi-LLM JSON Schema compatibility, enforces PR token budgets, scans for rug-pull metadata poisoning, and emits SARIF 2.1.0 alerts.
+                Contract governance for Model Context Protocol servers. One static Rust binary captures live <code>stdio</code> and Streamable HTTP/SSE catalogs, scans multi-server <code>mcp.json</code> configs for shadowing, blocks breaking diffs and tool poisoning, checks runtime conformance, exposes a built-in read-only <code>pactox mcp</code> server, and emits SARIF 2.1.0 alerts.
               </p>
 
               <div class="hero-facts">
@@ -325,7 +326,7 @@
             </article>
             <article class="triptych-word">
               <h2>Audited.</h2>
-              <p>Catch Gemini <code>$ref</code> rejections, opt-in <code>openai-strict</code> mismatches, PR token bloat, invisible Unicode tags, and raw ANSI escapes offline.</p>
+              <p>Catch Gemini <code>$ref</code> rejections, opt-in <code>openai-strict</code> mismatches, PR token bloat, invisible Unicode, textual tool poisoning, cross-server shadowing, and conformance leaks offline.</p>
             </article>
             <article class="triptych-word">
               <h2>Proven.</h2>
@@ -463,10 +464,10 @@
     <section id="engines" aria-labelledby="engines-title">
       <div class="wrap engines-grid">
         <div class="engines-side">
-          <span class="kicker kicker-accent">5 Integrated Engines</span>
-          <h2 id="engines-title" class="display-lg">One binary. <span class="dim-line">Five critical gates.</span></h2>
+          <span class="kicker kicker-accent">6 Integrated Engines</span>
+          <h2 id="engines-title" class="display-lg">One binary. <span class="dim-line">Six critical gates.</span></h2>
           <p class="lead lead-muted-light">
-            Replace fragile Python and Node checks with a single audit pass covering contracts, provider schemas, token cost, rug-pull surfaces, and SARIF reporting.
+            Replace fragile Python and Node checks with a single audit pass covering contracts, provider schemas, token cost, rug-pull surfaces, multi-server conformance, and SARIF reporting.
           </p>
           <nav class="engines-index" aria-label="Audit engines">
             <span class="engines-index-fill" aria-hidden="true"></span>
@@ -474,6 +475,7 @@
             <a href="#eng-compat" style="--dot-c: #357ab8;">Multi-LLM Compat</a>
             <a href="#eng-tokens" style="--dot-c: #7c52bd;">Token Budget</a>
             <a href="#eng-sec" style="--dot-c: #c94c42;">Anti-Rug-Pull Sec</a>
+            <a href="#eng-conf" style="--dot-c: #d9822b;">Multi-Server &amp; Conf</a>
             <a href="#eng-sarif" style="--dot-c: var(--shield);">SARIF &amp; Lockfile</a>
           </nav>
         </div>
@@ -540,6 +542,22 @@
               <div><dt>ANSI escape bytes</dt><dd><code>0x1B</code> in metadata/schema</dd><dd class="ro-pass">Scanned</dd></div>
               <div><dt>Tool poisoning</dt><dd><code>PX-SEC-004</code> &amp; <code>PX-SEC-005</code></dd><dd class="ro-warn">Gated</dd></div>
               <div><dt>Annotation hints</dt><dd>Mutating vs <code>readOnlyHint</code></dd><dd class="ro-pass">Audited</dd></div>
+            </dl>
+          </article>
+
+          <article id="eng-conf" class="engine-card" style="--dot-c: var(--med);">
+            <header class="engine-head">
+              <span class="engine-dot" aria-hidden="true"></span>
+              <h3 class="display-md">Multi-Server &amp; Conf</h3>
+              <span class="engine-tag">Exit 14</span>
+            </header>
+            <div class="engine-cmd">pactox scan --mcp-config .mcp.json &amp;&amp; pactox smoke --stdio "./server mcp" --execute --conformance</div>
+            <p>Audit every enabled server declared in Claude Code, Claude Desktop, Cursor, or VS Code configs for shadowing, and run safe runtime conformance probes without touching mutating tools.</p>
+            <dl class="engine-readout">
+              <div><dt><code>mcp.json</code> scan</dt><dd>Cross-server <code>PX-SEC-005</code></dd><dd class="ro-warn">Gated</dd></div>
+              <div><dt><code>PX-CONF-001..002</code></dt><dd>Unknown tool &amp; bad args</dd><dd class="ro-pass">Probed</dd></div>
+              <div><dt><code>PX-CONF-003</code></dt><dd>Stack trace / path leaks</dd><dd class="ro-pass">Scanned</dd></div>
+              <div><dt><code>pactox mcp</code></dt><dd>4 read-only stdio tools</dd><dd class="ro-info">Built-in</dd></div>
             </dl>
           </article>
 
@@ -1043,12 +1061,12 @@ check_conformance = false</code></pre>
         <div class="ref-block" id="security">
           <h3 class="display-md">6 Security Guarantees</h3>
           <div class="sec-grid">
-            <article class="sec-card"><h3>✓ 100% offline by default</h3><p>Zero telemetry, zero external API calls, and zero hosted backend required.</p></article>
-            <article class="sec-card"><h3>✓ Strict Rust lints</h3><p>Enforces <code>unsafe_code = "forbid"</code>, <code>unwrap_used = "deny"</code>, and <code>expect_used = "deny"</code>.</p></article>
+            <article class="sec-card"><h3>✓ 100% offline &amp; read-only MCP</h3><p>Zero telemetry, zero hosted backend, and a built-in local <code>pactox mcp</code> server with zero outbound network calls.</p></article>
+            <article class="sec-card"><h3>✓ Strict Rust &amp; OpenSSF Scorecard</h3><p>Enforces <code>unsafe_code = "forbid"</code>, <code>unwrap_used = "deny"</code>, <code>expect_used = "deny"</code>, and SHA-pinned CI workflows.</p></article>
             <article class="sec-card"><h3>✓ Bounded stdio &amp; HTTP/SSE</h3><p>16 MiB cap, 100-page limit, stderr drain, <code>kill_on_drop(true)</code>, HTTP redirects disabled, and same-origin SSE checks.</p></article>
-            <article class="sec-card"><h3>✓ Credential redaction</h3><p><code>redact_argv</code> masks flag values, auth headers, and URL credentials; HTTP errors strip URLs with <code>without_url()</code>.</p></article>
-            <article class="sec-card"><h3>✓ Safe smoke defaults</h3><p>Only <code>readOnlyHint: true</code> tools are selected, and <code>--execute</code> requires schema <code>const</code> or <code>default</code> values.</p></article>
-            <article class="sec-card"><h3>✓ Sanitized reports</h3><p>Markdown neutralizes <code>@mentions</code>, escapes HTML and pipes, and omits invisible Unicode.</p></article>
+            <article class="sec-card"><h3>✓ Redaction &amp; leak hygiene</h3><p><code>redact_argv</code> masks credentials, HTTP errors call <code>without_url()</code>, and <code>PX-CONF-003</code> catches stack trace or host path leaks.</p></article>
+            <article class="sec-card"><h3>✓ Safe probes &amp; poisoning scans</h3><p>Only <code>readOnlyHint: true</code> tools run in <code>smoke --execute --conformance</code>; <code>PX-SEC-004..005</code> flag poisoning and shadowing.</p></article>
+            <article class="sec-card"><h3>✓ Verified installers &amp; reports</h3><p><code>install.sh</code> and <code>install.ps1</code> enforce HTTPS + <code>SHA256SUMS</code>; Markdown neutralizes <code>@mentions</code>, HTML, and pipes.</p></article>
           </div>
         </div>
       </div>
@@ -1099,14 +1117,14 @@ check_conformance = false</code></pre>
             </picture>
             <span>pactox</span>
           </a>
-          <p class="footer-note">Offline-first Rust 2024 auditor for Model Context Protocol contracts, schemas, token budgets, and security.</p>
+          <p class="footer-note">Offline-first Rust 2024 auditor (v0.3.0) for Model Context Protocol contracts, multi-server configs, runtime conformance, token budgets, and security.</p>
         </div>
 
         <div class="footer-col">
           <h2>Documentation</h2>
           <ul>
-            <li><a href="#radar">17-Rule Radar</a></li>
-            <li><a href="#engines">5 Audit Engines</a></li>
+            <li><a href="#radar">22-Rule Radar</a></li>
+            <li><a href="#engines">6 Audit Engines</a></li>
             <li><a href="#benchmarks">Criterion Benchmarks</a></li>
             <li><a href="#reference">CLI &amp; Exit Codes</a></li>
           </ul>
@@ -1131,6 +1149,8 @@ check_conformance = false</code></pre>
             <li><a href="https://github.com/jrsimog/homebrew-tap">Homebrew Tap</a></li>
             <li><a href="https://github.com/jrsimog/pactox/pkgs/container/pactox">GHCR Container</a></li>
             <li><a href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0">Releases v0.3.0</a></li>
+            <li><a href="https://github.com/jrsimog/pactox/blob/main/CHANGELOG.md">Changelog</a></li>
+            <li><a href="https://scorecard.dev/viewer/?uri=github.com/jrsimog/pactox">OpenSSF Scorecard</a></li>
             <li><a href="https://github.com/jrsimog/whatsapp-mcp-rs/pull/9">whatsapp-mcp-rs PR #9</a></li>
             <li><a href="https://github.com/jrsimog/pactox/issues">Issues</a></li>
             <li><a href="https://github.com/jrsimog/pactox/security">Security</a></li>

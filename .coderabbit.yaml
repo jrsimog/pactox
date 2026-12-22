@@ -25,24 +25,35 @@ reviews:
         - Zero narrative inline `//` or `/* */` comments; use `///` and `//!` doc comments only.
     - path: "crates/pactox-transport/**"
       instructions: |
-        Enforce safe subprocess lifecycle and credential redaction:
-        - Keep bounded `stdio` line reading (16 MiB), pagination limits, concurrent `stderr` draining, and `kill_on_drop(true)`.
+        Enforce safe transport, subprocess lifecycle, and credential redaction:
+        - Keep bounded `stdio` and HTTP/SSE reading (16 MiB), pagination limits, concurrent `stderr` draining, and `kill_on_drop(true)`.
+        - Keep HTTP redirects disabled (`Policy::none()`), same-origin validation on legacy SSE `endpoint` events, and `without_url()` on `reqwest` errors.
         - Ensure `redact_argv` masks secret flags, sensitive headers, and URL authority credentials without corrupting `@` in paths or queries.
-        - Preserve `readOnlyHint: true` as the strict default in `select_safe_smoke_tools`.
+        - Preserve `readOnlyHint: true` as the strict default in `select_safe_smoke_tools` and never invoke mutating tools during conformance probes (`PX-CONF-001..003`).
         - No `unsafe`, no `.unwrap()` or `.expect()` in production paths, and zero narrative inline `//` comments.
     - path: "crates/pactox-cli/**"
       instructions: |
         Enforce deterministic CLI contracts:
         - Keep `.pactox.toml` parsing strict with `deny_unknown_fields` and UTF-8 BOM handling.
-        - Preserve granular exit codes (`0`, `2`, `10`, `11`, `12`, `13`) and `ExitPolicy` severity thresholds.
+        - Preserve granular exit codes (`0`, `2`, `10`, `11`, `12`, `13`, `14`) and `ExitPolicy` severity thresholds.
         - Keep `baseline_mode` filtering on `(rule_id, target, message)` without mutating the lookup set.
+        - Keep `pactox mcp` strictly read-only over bounded `stdio` (16 MiB) with zero outbound network calls and clean JSON-RPC error codes.
         - Keep `--sarif-out` and `--markdown-out` single-pass while preserving the exit code.
     - path: "action.yml"
       instructions: |
         Enforce composite Action security and cross-OS reliability:
         - Pass all `${{ inputs.* }}` via `env:` blocks to prevent shell injection.
-        - Resolve `version: auto` from `GITHUB_ACTION_REF` when pinned to a `v*` tag.
-        - Keep SHA-256 verification compatible with Linux, macOS, and Windows runners and install into `${RUNNER_TEMP}`.
+        - Resolve `version: auto` from `GITHUB_ACTION_REF` when pinned to a `v*` tag, or from `Cargo.toml` when pinned to a commit SHA.
+        - Keep SHA-256 verification compatible with Linux, macOS, and Windows runners, install into `${RUNNER_TEMP}`, and keep sticky PR comments bot-scoped and permission-safe.
+    - path: "docs/install.*"
+      instructions: |
+        Enforce strict HTTPS GitHub release URLs, semver input validation, and mandatory `SHA256SUMS` verification before installing binaries.
+    - path: "packaging/npm/**"
+      instructions: |
+        Keep zero runtime dependencies, HTTPS GitHub host allowlisting, constant-time SHA-256 verification, version parity with `Cargo.toml` and `server.json`, and license parity with root.
+    - path: "packaging/pypi/**"
+      instructions: |
+        Keep stdlib-only runtime code, HTTPS GitHub host allowlisting, constant-time SHA-256 verification, path-traversal-safe archive extraction, version parity with `Cargo.toml` and `server.json`, and license parity with root.
     - path: ".github/workflows/**"
       instructions: |
         Keep minimal `permissions:`, `--locked` Cargo builds, cross-OS checks (Linux, macOS, Windows),

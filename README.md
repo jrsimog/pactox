@@ -22,7 +22,7 @@ All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdi
 [![Security Policy](https://img.shields.io/badge/unsafe-forbid-success.svg)](./Cargo.toml)
 [![Offline First](https://img.shields.io/badge/server%20cost-%240%20%7C%20offline--first-brightgreen.svg)](#security-and-privacy)
 
-[30-Second Setup](#30-second-setup) · [Customize for Your Repo](#customize-for-your-repository) · [See It In Action](#see-it-in-action) · [Architecture](#architecture) · [Rule Catalog](#rule-catalog) · [Roadmap](#roadmap)
+[30-Second Setup](#30-second-setup) · [Customize for Your Repo](#customize-for-your-repository) · [See It In Action](#see-it-in-action) · [Architecture](#architecture) · [Rule Catalog](#rule-catalog) · [Roadmap](#roadmap) · [Changelog](./CHANGELOG.md)
 
 </div>
 
@@ -82,9 +82,6 @@ curl -fsSL https://jrsimog.github.io/pactox/install.sh | sh
 # PowerShell installer (Windows x86_64, SHA-256 verified)
 powershell -ExecutionPolicy Bypass -c "irm https://jrsimog.github.io/pactox/install.ps1 | iex"
 
-# Try it instantly with zero config or server
-pactox demo
-
 # Cargo (crates.io)
 cargo install pactox
 
@@ -115,6 +112,28 @@ pactox smoke --stdio "./target/release/my-mcp-server mcp" --execute --conformanc
 # Expose pactox's 4 read-only audit tools over stdio (listed in server.json)
 pactox mcp
 ```
+
+To register `pactox mcp` inside Claude Code, Cursor, or VS Code (`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "pactox": {
+      "command": "pactox",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Tools exposed by `pactox mcp` (all strictly `readOnlyHint: true`, zero outbound network calls):
+
+| Tool | Required Args | Description |
+| :--- | :--- | :--- |
+| `audit_snapshot` | `snapshot_json` | Audit an MCP snapshot JSON for diffs, compat, tokens, and security (optional `baseline_json`, `providers`, `max_tokens`, `max_delta`) |
+| `diff_contracts` | `base_json`, `head_json` | Diff two MCP contract snapshots and infer the SemVer bump |
+| `check_compat` | `snapshot_json` | Check tool schemas against configured multi-LLM provider profiles (optional `providers`) |
+| `explain_rule` | `rule_id` | Print rule title, rationale, and remediation (defaults to `PX-CMP-001` for safe smoke execution) |
 
 ---
 
@@ -229,6 +248,17 @@ Capture timing: initialize 14ms, tools/list 3ms
 
 Standalone `@mentions` are wrapped in inline code ticks, HTML angle brackets are escaped, and pipe characters are escaped automatically with zero invisible Unicode characters.
 
+### Multi-server shadowing scan (`pactox scan --mcp-config`)
+
+```text
+$ pactox scan --mcp-config .mcp.json
+
+pactox scan - 2 server(s) | Tools: 8 | Tokens/turn: ~940 | Score: 88/100 (Grade B)
+  - primary (docs-mcp) | Tools: 4 | Tokens: ~470 | Score: 100/100 (Grade A) | Findings: 0
+  - helper (helper-mcp) | Tools: 4 | Tokens: ~470 | Score: 100/100 (Grade A) | Findings: 0
+[high] PX-SEC-005 (tool:search_docs) - tool `search_docs` is exposed by multiple servers (helper, primary), risking shadowing
+```
+
 ---
 
 ## Architecture
@@ -237,15 +267,16 @@ Standalone `@mentions` are wrapped in inline code ticks, HTML angle brackets are
 
 ```mermaid
 flowchart LR
-    A["MCP Server (live stdio, HTTP/SSE, or JSON)"] --> B["pactox-transport (timeouts, bounded framing, redaction, SSRF guard)"]
+    A["MCP Server (stdio, HTTP/SSE, JSON, or .mcp.json)"] --> B["pactox-transport (bounded framing, redaction, SSRF guard, conformance probes)"]
     C["mcp.lock.json (baseline SHA-256)"] --> D["pactox-core (pure Rust, zero I/O)"]
     B --> D
     D --> E["diff + SemVer"]
     D --> F["multi-LLM compat"]
     D --> G["token budget + delta"]
-    D --> H["security + annotations"]
-    E & F & G & H --> I["Scorecard & Reports"]
-    I --> J["Terminal / Exit Codes"]
+    D --> H["security, poisoning & shadowing"]
+    D --> M["conformance (PX-CONF)"]
+    E & F & G & H & M --> I["Scorecard & Reports"]
+    I --> J["Terminal / Exit 0, 2, 10..14"]
     I --> K["GitHub Step Summary / Sticky PR Comment"]
     I --> L["SARIF 2.1.0 Code Scanning"]
 ```
@@ -269,6 +300,7 @@ pactox/
 ├── Cargo.toml                  # Rust 2024 workspace, MSRV 1.95, strict lints
 ├── action.yml                  # Composite GitHub Action (Marketplace-ready)
 ├── server.json                 # Official MCP Registry manifest (io.github.jrsimog/pactox)
+├── CHANGELOG.md                # Release history and version comparison links
 ├── Dockerfile                  # Minimal distroless container image
 ├── SECURITY.md                 # Vulnerability disclosure policy
 ├── deny.toml                   # Cargo Deny supply-chain policy
@@ -399,7 +431,10 @@ Local verification suite:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo doc --workspace --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+sh -n docs/install.sh
+node --test packaging/npm/test/installer.test.js
+python3 -m unittest discover -s packaging/pypi/tests -v
 ```
 
 Pull requests should follow single-responsibility module boundaries (`pactox-core` pure, `pactox-transport` edge boundary, `pactox-cli` thin wrapper) and include targeted unit and integration tests.
