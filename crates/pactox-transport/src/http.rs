@@ -170,7 +170,10 @@ impl HttpMcpSession {
         let tools: Vec<_> = tool_values.iter().filter_map(parse_tool_contract).collect();
         self.last_init_meta = parse_init_conformance_meta(&init_result, tools.len());
 
-        let resources = if capabilities.and_then(|c| c.get("resources")).is_some() {
+        let resources = if capabilities
+            .and_then(|c| c.get("resources"))
+            .is_some_and(Value::is_object)
+        {
             self.fetch_paginated_list("resources/list", "resources")
                 .await?
                 .iter()
@@ -180,7 +183,10 @@ impl HttpMcpSession {
             Vec::new()
         };
 
-        let prompts = if capabilities.and_then(|c| c.get("prompts")).is_some() {
+        let prompts = if capabilities
+            .and_then(|c| c.get("prompts"))
+            .is_some_and(Value::is_object)
+        {
             self.fetch_paginated_list("prompts/list", "prompts")
                 .await?
                 .iter()
@@ -464,7 +470,7 @@ impl HttpMcpSession {
                 "SSE stream unavailable for accepted request".to_string(),
             ));
         };
-        tokio::time::timeout(self.timeout, async {
+        let res = tokio::time::timeout(self.timeout, async {
             loop {
                 let Some(event) = stream.next_event().await? else {
                     return Err(TransportError::Protocol(format!(
@@ -484,12 +490,18 @@ impl HttpMcpSession {
                 }
             }
         })
-        .await
-        .map_err(|_| TransportError::Timeout {
-            operation: method,
-            timeout_secs: self.timeout.as_secs(),
-            stderr: None,
-        })?
+        .await;
+        match res {
+            Ok(inner) => inner,
+            Err(_) => {
+                stream.eof = true;
+                Err(TransportError::Timeout {
+                    operation: method,
+                    timeout_secs: self.timeout.as_secs(),
+                    stderr: None,
+                })
+            }
+        }
     }
 
     async fn parse_post_rpc_response(
@@ -718,12 +730,20 @@ impl SseReader {
     }
 }
 
-async fn read_bounded_body(
+pub(crate) async fn read_bounded_body(
     mut resp: Response,
     max_bytes: usize,
     operation: &'static str,
     timeout: Duration,
 ) -> Result<Vec<u8>, TransportError> {
+    if resp
+        .content_length()
+        .is_some_and(|len| len > max_bytes as u64)
+    {
+        return Err(TransportError::Protocol(format!(
+            "HTTP response body exceeded {max_bytes} bytes"
+        )));
+    }
     tokio::time::timeout(timeout, async {
         let mut out = Vec::new();
         while let Some(chunk) = resp.chunk().await.map_err(|err| {

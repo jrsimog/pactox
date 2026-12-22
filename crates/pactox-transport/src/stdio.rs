@@ -194,6 +194,15 @@ pub(crate) struct StdioSession {
     stderr_task: Option<JoinHandle<String>>,
     next_id: i64,
     last_init_meta: InitConformanceMeta,
+    poisoned: bool,
+}
+
+impl Drop for StdioSession {
+    fn drop(&mut self) {
+        if let Some(handle) = self.stderr_task.take() {
+            handle.abort();
+        }
+    }
 }
 
 impl StdioSession {
@@ -247,6 +256,7 @@ impl StdioSession {
             stderr_task,
             next_id: 1,
             last_init_meta: InitConformanceMeta::default(),
+            poisoned: false,
         })
     }
 
@@ -281,6 +291,11 @@ impl StdioSession {
         &mut self,
         timeout: Duration,
     ) -> Result<Option<Value>, TransportError> {
+        if self.poisoned {
+            return Err(TransportError::Protocol(
+                "stdio session closed after previous timeout".to_string(),
+            ));
+        }
         let Some(reader) = self.reader.as_mut() else {
             return Err(TransportError::Protocol(
                 "stdio reader was already closed".to_string(),
@@ -291,7 +306,7 @@ impl StdioSession {
                 "stdio writer was already closed".to_string(),
             ));
         };
-        send_rpc(
+        let res = send_rpc(
             reader,
             writer,
             &mut self.next_id,
@@ -299,7 +314,13 @@ impl StdioSession {
             json!({}),
             timeout,
         )
-        .await
+        .await;
+        if matches!(res, Err(TransportError::Timeout { .. })) {
+            self.poisoned = true;
+            drop(self.stdin.take());
+            drop(self.reader.take());
+        }
+        res
     }
 
     /// Calls a single tool via `tools/call` on an initialized session.
@@ -309,6 +330,11 @@ impl StdioSession {
         arguments: &Value,
         timeout: Duration,
     ) -> Result<Option<Value>, TransportError> {
+        if self.poisoned {
+            return Err(TransportError::Protocol(
+                "stdio session closed after previous timeout".to_string(),
+            ));
+        }
         let Some(reader) = self.reader.as_mut() else {
             return Err(TransportError::Protocol(
                 "stdio reader was already closed".to_string(),
@@ -323,7 +349,7 @@ impl StdioSession {
             "name": name,
             "arguments": arguments
         });
-        send_rpc(
+        let res = send_rpc(
             reader,
             writer,
             &mut self.next_id,
@@ -331,7 +357,13 @@ impl StdioSession {
             params,
             timeout,
         )
-        .await
+        .await;
+        if matches!(res, Err(TransportError::Timeout { .. })) {
+            self.poisoned = true;
+            drop(self.stdin.take());
+            drop(self.reader.take());
+        }
+        res
     }
 
     /// Closes stdio pipes, waits briefly for clean exit, kills if stalled, and returns stderr.
@@ -345,11 +377,17 @@ impl StdioSession {
             let _ = self.child.start_kill();
             let _ = tokio::time::timeout(Duration::from_millis(250), self.child.wait()).await;
         }
-        match self.stderr_task {
-            Some(handle) => match tokio::time::timeout(Duration::from_millis(150), handle).await {
-                Ok(Ok(text)) if !text.is_empty() => Some(text),
-                _ => None,
-            },
+        match self.stderr_task.take() {
+            Some(mut handle) => {
+                match tokio::time::timeout(Duration::from_millis(150), &mut handle).await {
+                    Ok(Ok(text)) if !text.is_empty() => Some(text),
+                    Ok(_) => None,
+                    Err(_) => {
+                        handle.abort();
+                        None
+                    }
+                }
+            }
             None => None,
         }
     }
@@ -407,7 +445,10 @@ where
     let tools: Vec<_> = tool_values.iter().filter_map(parse_tool_contract).collect();
     let init_meta = parse_init_conformance_meta(&init_result, tools.len());
 
-    let resources = if capabilities.and_then(|c| c.get("resources")).is_some() {
+    let resources = if capabilities
+        .and_then(|c| c.get("resources"))
+        .is_some_and(Value::is_object)
+    {
         fetch_paginated_list(
             reader,
             writer,
@@ -424,7 +465,10 @@ where
         Vec::new()
     };
 
-    let prompts = if capabilities.and_then(|c| c.get("prompts")).is_some() {
+    let prompts = if capabilities
+        .and_then(|c| c.get("prompts"))
+        .is_some_and(Value::is_object)
+    {
         fetch_paginated_list(reader, writer, next_id, "prompts/list", "prompts", timeout)
             .await?
             .iter()

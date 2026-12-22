@@ -80,7 +80,7 @@ pub(crate) fn parse_init_conformance_meta(
     let declares_tools_capability = init_result
         .get("capabilities")
         .and_then(|c| c.get("tools"))
-        .is_some_and(|v| !v.is_null());
+        .is_some_and(Value::is_object);
 
     InitConformanceMeta {
         protocol_version_present,
@@ -104,7 +104,9 @@ pub(crate) fn extract_jsonrpc_result(
     }
     if let Some(err) = msg.get("error") {
         let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32000);
-        if code == METHOD_NOT_FOUND && method != "initialize" {
+        if code == METHOD_NOT_FOUND
+            && matches!(method, "tools/list" | "resources/list" | "prompts/list")
+        {
             return Ok(Some(None));
         }
         let message = err
@@ -231,15 +233,46 @@ pub(crate) fn redact_header_value(raw: &str) -> String {
     }
 }
 
-/// Masks authority credentials (`user:pass@`) in URLs without altering `@` in paths or queries.
+/// Masks authority credentials (`user:pass@`) and sensitive query parameters in URLs.
 pub(crate) fn redact_url_credentials(raw: &str) -> String {
     let Some((scheme, rest)) = raw.split_once("://") else {
         return raw.to_string();
     };
     let boundary = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, suffix) = rest.split_at(boundary);
-    let Some((_creds, host)) = authority.rsplit_once('@') else {
-        return raw.to_string();
+    let clean_authority = match authority.rsplit_once('@') {
+        Some((_creds, host)) => format!("[REDACTED]@{host}"),
+        None => authority.to_string(),
     };
-    format!("{scheme}://[REDACTED]@{host}{suffix}")
+    let clean_suffix = redact_sensitive_query(suffix);
+    format!("{scheme}://{clean_authority}{clean_suffix}")
+}
+
+fn redact_sensitive_query(suffix: &str) -> String {
+    let Some((before_q, after_q)) = suffix.split_once('?') else {
+        return suffix.to_string();
+    };
+    let (query, fragment) = match after_q.split_once('#') {
+        Some((q, frag)) => (q, Some(frag)),
+        None => (after_q, None),
+    };
+    let redacted_pairs: Vec<String> = query
+        .split('&')
+        .map(|pair| {
+            if let Some((k, _v)) = pair.split_once('=') {
+                let lower = k.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "key" | "api_key" | "apikey" | "token" | "access_token" | "secret" | "auth"
+                ) {
+                    return format!("{k}=[REDACTED]");
+                }
+            }
+            pair.to_string()
+        })
+        .collect();
+    match fragment {
+        Some(frag) => format!("{before_q}?{}#{frag}", redacted_pairs.join("&")),
+        None => format!("{before_q}?{}", redacted_pairs.join("&")),
+    }
 }

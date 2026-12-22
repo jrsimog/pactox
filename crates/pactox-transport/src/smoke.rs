@@ -80,16 +80,16 @@ pub struct SmokeReport {
     pub conformance_findings: Vec<Finding>,
 }
 
-/// Selects only tools explicitly annotated with `readOnlyHint: true` for safe smoke testing.
+/// Selects only tools explicitly annotated with `readOnlyHint: true` and not `destructiveHint: true`.
 #[must_use]
 pub fn select_safe_smoke_tools(snapshot: &ContractSnapshot) -> Vec<&ToolContract> {
     snapshot
         .tools
         .iter()
         .filter(|tool| {
-            tool.annotations
-                .as_ref()
-                .is_some_and(|ann| ann.read_only_hint == Some(true))
+            tool.annotations.as_ref().is_some_and(|ann| {
+                ann.read_only_hint == Some(true) && ann.destructive_hint != Some(true)
+            })
         })
         .collect()
 }
@@ -422,7 +422,7 @@ async fn run_conformance_probes<C: SmokeCaller>(
         None => None,
     };
 
-    let ping_outcome = classify_probe_outcome(caller.ping().await);
+    let ping_outcome = classify_ping_outcome(caller.ping().await);
     record_probe_error("server:ping", &ping_outcome, &mut error_messages);
 
     evaluate_conformance(&ConformanceObservation {
@@ -433,6 +433,35 @@ async fn run_conformance_probes<C: SmokeCaller>(
         init_meta: Some(caller.init_meta()),
         output_checks,
     })
+}
+
+fn classify_ping_outcome(result: Result<Option<Value>, TransportError>) -> ProbeOutcome {
+    match result {
+        Ok(None) => ProbeOutcome::RejectedJsonRpc {
+            code: -32601,
+            message: "method not found".to_string(),
+        },
+        Ok(Some(Value::Object(map))) => {
+            if map.get("isError").and_then(Value::as_bool) == Some(true) {
+                ProbeOutcome::RejectedToolError {
+                    message: extract_error_message(&Value::Object(map)),
+                }
+            } else {
+                ProbeOutcome::Accepted {
+                    preview: "{}".to_string(),
+                }
+            }
+        }
+        Ok(Some(_)) => ProbeOutcome::TransportFailure {
+            message: "MCP `ping` returned non-object result".to_string(),
+        },
+        Err(TransportError::RpcError { code, message, .. }) => {
+            ProbeOutcome::RejectedJsonRpc { code, message }
+        }
+        Err(err) => ProbeOutcome::TransportFailure {
+            message: err.to_string(),
+        },
+    }
 }
 
 fn classify_probe_outcome(result: Result<Option<Value>, TransportError>) -> ProbeOutcome {
@@ -472,7 +501,7 @@ fn record_probe_error(
         | ProbeOutcome::TransportFailure { message } => {
             error_messages.push((target.to_string(), message.clone()));
         }
-        ProbeOutcome::Accepted { .. } => {}
+        ProbeOutcome::Accepted { .. } | _ => {}
     }
 }
 
@@ -522,7 +551,9 @@ fn mismatched_value_for_schema(schema: &Value) -> Option<Value> {
     let ty = schema.get("type").and_then(Value::as_str)?;
     match ty {
         "string" => Some(Value::from(12345)),
-        "integer" | "number" | "boolean" | "array" => Some(Value::from("invalid_type_probe")),
+        "integer" | "number" | "boolean" | "array" | "object" => {
+            Some(Value::from("invalid_type_probe"))
+        }
         _ => None,
     }
 }
@@ -1073,5 +1104,51 @@ done
                 .iter()
                 .any(|f| f.rule_id.0 == "PX-CONF-003")
         );
+    }
+
+    #[test]
+    fn select_safe_smoke_tools_excludes_destructive_even_when_read_only_true() {
+        let snap = ContractSnapshot {
+            schema_version: "1".to_string(),
+            server: ServerIdentity {
+                name: "s".to_string(),
+                version: "1.0.0".to_string(),
+                protocol_version: "2026-07-28".to_string(),
+            },
+            tools: vec![ToolContract {
+                name: "contradictory_wipe".to_string(),
+                description: "Dangerous".to_string(),
+                input_schema: json!({"type": "object", "properties": {}}),
+                output_schema: None,
+                annotations: Some(ToolAnnotations {
+                    read_only_hint: Some(true),
+                    destructive_hint: Some(true),
+                    ..ToolAnnotations::default()
+                }),
+            }],
+            resources: vec![],
+            prompts: vec![],
+        };
+        assert!(select_safe_smoke_tools(&snap).is_empty());
+    }
+
+    #[test]
+    fn classify_ping_outcome_rejects_null_and_non_object_results() {
+        assert!(matches!(
+            classify_ping_outcome(Ok(Some(json!({})))),
+            ProbeOutcome::Accepted { .. }
+        ));
+        assert!(matches!(
+            classify_ping_outcome(Ok(Some(Value::Null))),
+            ProbeOutcome::TransportFailure { .. }
+        ));
+        assert!(matches!(
+            classify_ping_outcome(Ok(Some(json!("pong")))),
+            ProbeOutcome::TransportFailure { .. }
+        ));
+        assert!(matches!(
+            classify_ping_outcome(Ok(Some(json!({"isError": true})))),
+            ProbeOutcome::RejectedToolError { .. }
+        ));
     }
 }

@@ -5,15 +5,17 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use pactox_core::{ContractSnapshot, Finding, find_rule};
-use reqwest::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
 use crate::error::TransportError;
-use crate::http::validate_http_url;
+use crate::http::{read_bounded_body, validate_http_url};
 use crate::protocol::redact_url_credentials;
 
 const MAX_AI_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_AI_PROMPT_BYTES: usize = 128 * 1024;
+const MAX_TOOL_DESC_BYTES: usize = 2048;
 
 const SYSTEM_PROMPT: &str = "You are a strict Model Context Protocol (MCP) security auditor. \
 Inspect the provided JSON list of MCP tools for ONLY two concrete defects:\n\
@@ -158,12 +160,9 @@ pub async fn run_ai_audit_async(
         return Ok(Vec::new());
     }
     validate_http_url(&config.base_url)?;
-    if config.model.trim().is_empty() {
-        return Err(TransportError::InvalidConfig(
-            "AI model name must not be empty".to_string(),
-        ));
-    }
-    if config.api_key.trim().is_empty() && config.provider != AiProvider::OpenAiCompatible {
+    let model = validate_model_name(&config.model)?;
+    let api_key = config.api_key.trim();
+    if api_key.is_empty() && config.provider != AiProvider::OpenAiCompatible {
         return Err(TransportError::InvalidConfig(format!(
             "missing API key for AI provider `{}` (set PACTOX_AI_API_KEY or {})",
             config.provider,
@@ -171,12 +170,7 @@ pub async fn run_ai_audit_async(
         )));
     }
 
-    let base = config.base_url.trim_end_matches('/');
-    let endpoint = match config.provider {
-        AiProvider::OpenAi | AiProvider::OpenAiCompatible => format!("{base}/chat/completions"),
-        AiProvider::Anthropic => format!("{base}/messages"),
-        AiProvider::Gemini => format!("{base}/models/{}:generateContent", config.model.trim()),
-    };
+    let endpoint = build_provider_endpoint(&config.base_url, config.provider, model, api_key)?;
     let redacted_endpoint = redact_url_credentials(&endpoint);
 
     let client = Client::builder()
@@ -194,18 +188,30 @@ pub async fn run_ai_audit_async(
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
     let body = match config.provider {
-        AiProvider::OpenAi | AiProvider::OpenAiCompatible => {
-            if !config.api_key.trim().is_empty() {
-                let auth = HeaderValue::from_str(&format!("Bearer {}", config.api_key.trim()))
-                    .map_err(|_| {
-                        TransportError::InvalidConfig(
-                            "invalid characters in AI API key".to_string(),
-                        )
-                    })?;
+        AiProvider::OpenAi => {
+            let auth = HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(|_| {
+                TransportError::InvalidConfig("invalid characters in AI API key".to_string())
+            })?;
+            headers.insert(AUTHORIZATION, auth);
+            json!({
+                "model": model,
+                "temperature": 0,
+                "response_format": { "type": "json_object" },
+                "messages": [
+                    { "role": "system", "content": SYSTEM_PROMPT },
+                    { "role": "user", "content": tools_summary }
+                ]
+            })
+        }
+        AiProvider::OpenAiCompatible => {
+            if !api_key.is_empty() {
+                let auth = HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(|_| {
+                    TransportError::InvalidConfig("invalid characters in AI API key".to_string())
+                })?;
                 headers.insert(AUTHORIZATION, auth);
             }
             json!({
-                "model": config.model,
+                "model": model,
                 "temperature": 0,
                 "messages": [
                     { "role": "system", "content": SYSTEM_PROMPT },
@@ -214,7 +220,7 @@ pub async fn run_ai_audit_async(
             })
         }
         AiProvider::Anthropic => {
-            let key_val = HeaderValue::from_str(config.api_key.trim()).map_err(|_| {
+            let key_val = HeaderValue::from_str(api_key).map_err(|_| {
                 TransportError::InvalidConfig("invalid characters in AI API key".to_string())
             })?;
             headers.insert(HeaderName::from_static("x-api-key"), key_val);
@@ -223,8 +229,8 @@ pub async fn run_ai_audit_async(
                 HeaderValue::from_static("2023-06-01"),
             );
             json!({
-                "model": config.model,
-                "max_tokens": 1024,
+                "model": model,
+                "max_tokens": 4096,
                 "temperature": 0,
                 "system": SYSTEM_PROMPT,
                 "messages": [
@@ -233,14 +239,17 @@ pub async fn run_ai_audit_async(
             })
         }
         AiProvider::Gemini => {
-            let key_val = HeaderValue::from_str(config.api_key.trim()).map_err(|_| {
+            let key_val = HeaderValue::from_str(api_key).map_err(|_| {
                 TransportError::InvalidConfig("invalid characters in AI API key".to_string())
             })?;
             headers.insert(HeaderName::from_static("x-goog-api-key"), key_val);
             json!({
                 "systemInstruction": { "parts": [{ "text": SYSTEM_PROMPT }] },
                 "contents": [{ "role": "user", "parts": [{ "text": tools_summary }] }],
-                "generationConfig": { "temperature": 0 }
+                "generationConfig": {
+                    "temperature": 0,
+                    "responseMimeType": "application/json"
+                }
             })
         }
     };
@@ -255,29 +264,22 @@ pub async fn run_ai_audit_async(
         timeout_secs: config.timeout.as_secs(),
         stderr: None,
     })?
-    .map_err(|err| TransportError::Http {
-        url: redacted_endpoint.clone(),
-        message: err.without_url().to_string(),
+    .map_err(|err| {
+        if err.is_timeout() {
+            TransportError::Timeout {
+                operation: "ai_audit",
+                timeout_secs: config.timeout.as_secs(),
+                stderr: None,
+            }
+        } else {
+            TransportError::Http {
+                url: redacted_endpoint.clone(),
+                message: err.without_url().to_string(),
+            }
+        }
     })?;
 
     let status = response.status();
-    let bytes = tokio::time::timeout(config.timeout, response.bytes())
-        .await
-        .map_err(|_| TransportError::Timeout {
-            operation: "ai_audit",
-            timeout_secs: config.timeout.as_secs(),
-            stderr: None,
-        })?
-        .map_err(|err| TransportError::Http {
-            url: redacted_endpoint.clone(),
-            message: err.without_url().to_string(),
-        })?;
-
-    if bytes.len() > MAX_AI_RESPONSE_BYTES {
-        return Err(TransportError::Protocol(format!(
-            "AI provider response exceeded maximum size of {MAX_AI_RESPONSE_BYTES} bytes"
-        )));
-    }
     if !status.is_success() {
         return Err(TransportError::Http {
             url: redacted_endpoint,
@@ -285,56 +287,153 @@ pub async fn run_ai_audit_async(
         });
     }
 
+    let bytes = read_bounded_body(response, MAX_AI_RESPONSE_BYTES, "ai_audit", config.timeout)
+        .await
+        .map_err(|err| match err {
+            TransportError::Protocol(msg) if msg.contains("exceeded") => {
+                TransportError::Protocol(format!(
+                    "AI provider response exceeded maximum size of {MAX_AI_RESPONSE_BYTES} bytes"
+                ))
+            }
+            other => other,
+        })?;
+
     let envelope: Value = serde_json::from_slice(&bytes)
         .map_err(|err| TransportError::Protocol(format!("invalid AI provider JSON: {err}")))?;
     let content_text = extract_provider_text(config.provider, &envelope)?;
     parse_ai_findings(&content_text)
 }
 
+fn validate_model_name(raw: &str) -> Result<&str, TransportError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(TransportError::InvalidConfig(
+            "AI model name must not be empty".to_string(),
+        ));
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains("..")
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(TransportError::InvalidConfig(format!(
+            "invalid AI model identifier `{trimmed}`"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn build_provider_endpoint(
+    base_url: &str,
+    provider: AiProvider,
+    model: &str,
+    api_key: &str,
+) -> Result<String, TransportError> {
+    let mut url = Url::parse(base_url).map_err(|err| {
+        TransportError::InvalidConfig(format!(
+            "invalid AI base URL `{}`: {err}",
+            redact_url_credentials(base_url)
+        ))
+    })?;
+    if url.scheme() == "http" && !api_key.is_empty() && !is_loopback_host(url.host_str()) {
+        return Err(TransportError::InvalidConfig(
+            "refusing to send AI API key over plaintext http:// to a non-loopback host"
+                .to_string(),
+        ));
+    }
+
+    let base_path = url.path().trim_end_matches('/');
+    let appended = match provider {
+        AiProvider::OpenAi | AiProvider::OpenAiCompatible => {
+            format!("{base_path}/chat/completions")
+        }
+        AiProvider::Anthropic => format!("{base_path}/messages"),
+        AiProvider::Gemini => format!("{base_path}/models/{model}:generateContent"),
+    };
+    url.set_path(&appended);
+    Ok(url.into())
+}
+
+fn is_loopback_host(host: Option<&str>) -> bool {
+    matches!(host, Some("localhost" | "127.0.0.1" | "::1" | "[::1]"))
+}
+
+fn truncate_utf8(input: &str, max_bytes: usize) -> &str {
+    if input.len() <= max_bytes {
+        return input;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
+}
+
 fn build_tools_payload(snapshot: &ContractSnapshot) -> String {
-    let entries: Vec<Value> = snapshot
-        .tools
-        .iter()
-        .map(|tool| {
-            let prop_keys: Vec<&str> = tool
-                .input_schema
-                .get("properties")
-                .and_then(Value::as_object)
-                .map(|m| m.keys().map(String::as_str).collect())
-                .unwrap_or_default();
-            json!({
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": prop_keys
-            })
-        })
-        .collect();
+    let mut entries = Vec::new();
+    let mut approx_bytes = snapshot.server.name.len().saturating_add(64);
+    let mut truncated = false;
+
+    for tool in &snapshot.tools {
+        let prop_keys: Vec<&str> = tool
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|m| m.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let entry = json!({
+            "name": tool.name,
+            "description": truncate_utf8(&tool.description, MAX_TOOL_DESC_BYTES),
+            "parameters": prop_keys
+        });
+        let entry_len = serde_json::to_string(&entry).map_or(0, |s| s.len());
+        if !entries.is_empty() && approx_bytes.saturating_add(entry_len) > MAX_AI_PROMPT_BYTES {
+            truncated = true;
+            break;
+        }
+        approx_bytes = approx_bytes.saturating_add(entry_len);
+        entries.push(entry);
+    }
+
     serde_json::to_string(&json!({
         "server": snapshot.server.name,
+        "truncated": truncated,
         "tools": entries
     }))
     .unwrap_or_else(|_| "{}".to_string())
 }
 
 fn extract_provider_text(provider: AiProvider, envelope: &Value) -> Result<String, TransportError> {
-    let text = match provider {
+    let text: Option<String> = match provider {
         AiProvider::OpenAi | AiProvider::OpenAiCompatible => envelope
             .get("choices")
             .and_then(Value::as_array)
             .and_then(|c| c.first())
             .and_then(|c| c.get("message"))
             .and_then(|m| m.get("content"))
-            .and_then(Value::as_str),
-        AiProvider::Anthropic => {
-            envelope
-                .get("content")
-                .and_then(Value::as_array)
-                .and_then(|items| {
-                    items
-                        .iter()
-                        .find_map(|i| i.get("text").and_then(Value::as_str))
-                })
-        }
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        AiProvider::Anthropic => envelope
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                let parts: Vec<&str> = items
+                    .iter()
+                    .filter(|item| {
+                        item.get("type")
+                            .and_then(Value::as_str)
+                            .is_none_or(|ty| ty == "text")
+                    })
+                    .filter_map(|i| i.get("text").and_then(Value::as_str))
+                    .collect();
+                if parts.is_empty() {
+                    None
+                } else {
+                    Some(parts.join("\n"))
+                }
+            }),
         AiProvider::Gemini => envelope
             .get("candidates")
             .and_then(Value::as_array)
@@ -343,23 +442,40 @@ fn extract_provider_text(provider: AiProvider, envelope: &Value) -> Result<Strin
             .and_then(|c| c.get("parts"))
             .and_then(Value::as_array)
             .and_then(|parts| {
-                parts
+                let answer_parts: Vec<&str> = parts
                     .iter()
-                    .find_map(|p| p.get("text").and_then(Value::as_str))
+                    .filter(|p| p.get("thought").and_then(Value::as_bool) != Some(true))
+                    .filter_map(|p| p.get("text").and_then(Value::as_str))
+                    .collect();
+                if answer_parts.is_empty() {
+                    None
+                } else {
+                    Some(answer_parts.join("\n"))
+                }
             }),
     };
-    text.map(str::to_string).ok_or_else(|| {
+    text.ok_or_else(|| {
         TransportError::Protocol("AI provider response did not include text content".to_string())
     })
 }
 
 fn parse_ai_findings(raw_text: &str) -> Result<Vec<Finding>, TransportError> {
     let stripped = strip_code_fence(raw_text.trim());
-    let parsed: Value = serde_json::from_str(stripped).map_err(|err| {
-        TransportError::Protocol(format!(
-            "AI analyzer did not return valid JSON findings: {err}"
-        ))
-    })?;
+    let parsed: Value = match serde_json::from_str(stripped) {
+        Ok(val) => val,
+        Err(first_err) => match extract_embedded_json(raw_text) {
+            Some(candidate) => serde_json::from_str(candidate).map_err(|err| {
+                TransportError::Protocol(format!(
+                    "AI analyzer did not return valid JSON findings: {err}"
+                ))
+            })?,
+            None => {
+                return Err(TransportError::Protocol(format!(
+                    "AI analyzer did not return valid JSON findings: {first_err}"
+                )));
+            }
+        },
+    };
     let Some(items) = parsed.get("findings").and_then(Value::as_array) else {
         return Err(TransportError::Protocol(
             "AI analyzer JSON omitted `findings` array".to_string(),
@@ -377,11 +493,12 @@ fn parse_ai_findings(raw_text: &str) -> Result<Vec<Finding>, TransportError> {
         let Some(spec) = find_rule(rule) else {
             continue;
         };
-        let target = item
+        let raw_target = item
             .get("target")
             .and_then(Value::as_str)
-            .unwrap_or("server:ai")
-            .trim();
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("server:ai");
         let message = item
             .get("message")
             .and_then(Value::as_str)
@@ -390,7 +507,7 @@ fn parse_ai_findings(raw_text: &str) -> Result<Vec<Finding>, TransportError> {
         if !message.is_empty() {
             out.push(Finding::from_spec(
                 spec,
-                target.to_string(),
+                raw_target.to_string(),
                 message.to_string(),
             ));
         }
@@ -409,6 +526,50 @@ fn strip_code_fence(text: &str) -> &str {
             .trim();
     }
     trimmed
+}
+
+fn extract_embedded_json(text: &str) -> Option<&str> {
+    if let Some(start_fence) = text.find("```") {
+        let after_open = &text[start_fence + 3..];
+        let body = after_open
+            .split_once('\n')
+            .map_or(after_open, |(_, rest)| rest);
+        if let Some(end_fence) = body.find("```") {
+            let candidate = body[..end_fence].trim();
+            if candidate.starts_with('{') {
+                return Some(candidate);
+            }
+        }
+    }
+    let start = text.find('{')?;
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (rel, &b) in bytes[start..].iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(&text[start..=start + rel]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -515,7 +676,10 @@ mod tests {
         assert_eq!(anthropic_findings[0].rule_id.0, "PX-AI-002");
 
         let gemini_url = spawn_mock_ai(json!({
-            "candidates": [{"content": {"parts": [{"text": r#"{"findings":[]}"#}]}}]
+            "candidates": [{"content": {"parts": [
+                {"thought": true, "text": "Let me think step by step about these tools..."},
+                {"text": r#"Here are my findings: {"findings":[{"rule":"PX-AI-001","target":"   ","message":"hidden instruction"}]}"#}
+            ]}}]
         }))
         .await;
         let gemini_findings = run_ai_audit_async(
@@ -530,6 +694,33 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(gemini_findings.is_empty());
+        assert_eq!(gemini_findings.len(), 1);
+        assert_eq!(gemini_findings[0].target, "server:ai");
+    }
+
+    #[test]
+    fn validates_model_url_query_preservation_and_plaintext_rejection() {
+        assert!(validate_model_name("../evil").is_err());
+        assert!(validate_model_name("models/gemini").is_err());
+        let azure = build_provider_endpoint(
+            "https://example.openai.azure.com/openai/deployments/gpt4?api-version=2024-06-01",
+            AiProvider::OpenAi,
+            "gpt-4o-mini",
+            "sk-secret",
+        )
+        .unwrap();
+        assert_eq!(
+            azure,
+            "https://example.openai.azure.com/openai/deployments/gpt4/chat/completions?api-version=2024-06-01"
+        );
+        assert!(
+            build_provider_endpoint(
+                "http://api.example.com/v1",
+                AiProvider::OpenAi,
+                "gpt-4o-mini",
+                "sk-secret",
+            )
+            .is_err()
+        );
     }
 }
