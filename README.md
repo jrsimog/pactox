@@ -177,6 +177,8 @@ Start with defaults, then tailor only the controls your team cares about. Every 
 | `github-token` | `github.token` | Token used when `comment` is enabled |
 | `version` | `auto` | Uses the pinned `v*` tag, resolves the version from `Cargo.toml` when pinned to a commit SHA, or falls back to `latest` |
 
+Action output: `sarif-file` exposes the resolved SARIF 2.1.0 report path for downstream steps such as `github/codeql-action/upload-sarif`.
+
 ### Option B: Versioned `.pactox.toml`
 
 Created by `pactox init` (see [`.pactox.example.toml`](./.pactox.example.toml)):
@@ -200,6 +202,7 @@ ansi_scan = true
 annotation_audit = true
 prompt_injection_scan = true
 fail_on = "high"
+# rules_file = "org-rules.toml"
 
 [diff]
 fail_on_breaking = true
@@ -213,6 +216,23 @@ check_conformance = false
 ```
 
 Add `"openai-strict"` to `providers` (or pass `--providers openai-strict`) when targeting OpenAI strict structured outputs.
+
+### Option C: Custom declarative rules (`--rules` or `security.rules_file`)
+
+Create a TOML file such as `org-rules.toml` containing `[[rules]]` entries (emitted as `PX-CUST-*` findings). Valid `surface` values are `all`, `server`, `tool`, `schema`, `resource`, and `prompt`; matchers support `any_of`, `all_of`, and `none_of`, plus optional `case_sensitive` and `message`:
+
+```toml
+[[rules]]
+id = "NO_PROD_DROP"
+title = "Disallow destructive production instructions in tool metadata"
+severity = "high"
+surface = "tool"
+case_sensitive = false
+all_of = ["drop table"]
+any_of = ["production", "prod"]
+none_of = ["dry-run"]
+message = "Tool description references dropping production tables."
+```
 
 ---
 
@@ -396,7 +416,7 @@ Every rule maps to a verifiable protocol requirement, provider validator restric
 | `pactox snapshot --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--output <file>]` | Canonicalize snapshot JSON and print SHA-256 digest |
 | `pactox diff [--base <file>] --head <file> \| --head-stdio <cmd> \| --head-http <url> [-H <Name: Value>]` | Diff two contracts and infer SemVer bump |
 | `pactox compat --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--providers <list>]` | Validate schemas against configured provider profiles |
-| `pactox check --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--baseline <file>] [--baseline-mode] [--rules <file.toml>] [--sarif-out <file>] [--markdown-out <file>] [--html-out <file>] [--ai-audit]` | Full audit, scorecard, custom rules, optional BYOK AI audit, and formatted report |
+| `pactox check --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--baseline <file>] [--baseline-mode] [--rules <file.toml>] [--sarif-out <file>] [--markdown-out <file>] [--html-out <file>] [--ai-audit] [--ai-provider <provider>] [--ai-model <model>] [--ai-base-url <url>]` | Full audit, scorecard, custom rules, optional BYOK AI audit, and formatted report |
 | `pactox scan --mcp-config <file> [--timeout <secs>] [--providers <list>] [--fail-on <sev>] [--rules <file.toml>] [--sarif-out <file>] [--markdown-out <file>] [--html-out <file>]` | Audit all enabled servers in `.mcp.json`, Claude Desktop, Cursor, or VS Code configs and detect tool shadowing |
 | `pactox smoke --stdio <cmd> \| --http <url> [-H <Name: Value>] \| --input <file> [--execute] [--conformance] [--format terminal\|json]` | List or invoke read-only tools live with schema `const`/`default` values, plus optional `PX-CONF-001..006` conformance probes |
 | `pactox fix --input <file> [--output <file> \| --write] [--dry-run] [--providers <list>]` | Apply safe deterministic autofixes (`PX-SEC-001..002`, `PX-CMP-001/003/005`, `PX-ANN-001..002`) to a snapshot |
@@ -406,6 +426,8 @@ Every rule maps to a verifiable protocol requirement, provider validator restric
 | `pactox explain <RULE_ID>` | Print rationale and remediation for any of the 27 built-in rules |
 
 All reporting commands support `--format terminal|markdown|json|sarif|html`. `pactox diff --format json` includes `semver_bump` and structured `changes` alongside `scorecard`, `tokens`, and `findings`. The composite GitHub Action runs on Linux, macOS, and Windows runners.
+
+Opt-in `--ai-audit` accepts `--ai-provider` values `openai`, `anthropic`, `gemini`, and `openai-compatible` (default `openai`), plus optional `--ai-model` and `--ai-base-url` overrides. API keys are read only from environment variables (`PACTOX_AI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`; optional for local `openai-compatible` endpoints such as Ollama).
 
 ### Exit Codes
 

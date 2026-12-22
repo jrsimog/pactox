@@ -945,6 +945,7 @@ ansi_scan = true
 annotation_audit = true
 prompt_injection_scan = true
 fail_on = "high"
+# rules_file = "org-rules.toml"
 
 [diff]
 fail_on_breaking = true
@@ -1008,6 +1009,7 @@ check_conformance = false</code></pre>
               </tbody>
             </table>
           </div>
+          <p class="lead-muted-dark">Action output: <code>sarif-file</code> returns the generated SARIF 2.1.0 report path for downstream upload steps.</p>
         </div>
 
         <div class="ref-block" id="cli">
@@ -1027,11 +1029,11 @@ check_conformance = false</code></pre>
                   <tr><th scope="row" data-label="Command"><code>pactox snapshot --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] | --input &lt;file&gt;</code></th><td data-label="Purpose">Canonicalize snapshot JSON and print SHA-256 digest</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox diff [--base &lt;file&gt;] --head-stdio &lt;cmd&gt; | --head-http &lt;url&gt;</code></th><td data-label="Purpose">Diff two contracts and infer SemVer bump</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox compat --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] | --input &lt;file&gt;</code></th><td data-label="Purpose">Validate schemas against configured provider profiles</td></tr>
-                  <tr><th scope="row" data-label="Command"><code>pactox check --stdio &lt;cmd&gt; | --http &lt;url&gt; [--rules] [--html-out] [--ai-audit]</code></th><td data-label="Purpose">Full audit, custom rules, opt-in BYOK AI, HTML dashboard, and SARIF</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox check --stdio &lt;cmd&gt; | --http &lt;url&gt; [--rules] [--html-out] [--ai-audit] [--ai-provider &lt;p&gt;] [--ai-model &lt;m&gt;] [--ai-base-url &lt;u&gt;]</code></th><td data-label="Purpose">Full audit, custom rules, opt-in BYOK AI (<code>PACTOX_AI_API_KEY</code>, <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>GEMINI_API_KEY</code>), HTML dashboard, and SARIF</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox scan --mcp-config &lt;file&gt; [--rules] [--html-out] [--sarif-out]</code></th><td data-label="Purpose">Audit all servers in <code>.mcp.json</code>, Cursor, Claude Desktop, or VS Code and detect shadowing</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox smoke --stdio &lt;cmd&gt; | --http &lt;url&gt; [--execute] [--conformance]</code></th><td data-label="Purpose">List or run read-only tools live with 6 conformance probes (<code>PX-CONF-001..006</code>)</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox fix --input &lt;file&gt; [--output | --write] [--dry-run]</code></th><td data-label="Purpose">Apply safe deterministic autofixes to a contract snapshot JSON</td></tr>
-                  <tr><th scope="row" data-label="Command"><code>pactox mcp</code></th><td data-label="Purpose">Run read-only MCP <code>stdio</code> server exposing 4 audit tools</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox mcp</code></th><td data-label="Purpose">Run read-only MCP <code>stdio</code> server exposing <code>audit_snapshot</code>, <code>diff_contracts</code>, <code>check_compat</code>, and <code>explain_rule</code></td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox lsp</code></th><td data-label="Purpose">Run zero-dependency LSP <code>stdio</code> server for IDE diagnostics, hover, and quick-fixes</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox demo [--format terminal|markdown|json|sarif|html]</code></th><td data-label="Purpose">Run instant offline demonstration scorecard in under one second</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox explain &lt;RULE_ID&gt;</code></th><td data-label="Purpose">Print rationale and remediation for any rule</td></tr>
