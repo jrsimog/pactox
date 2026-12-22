@@ -7,10 +7,13 @@
 //! multi-server tool-shadowing audits (`PX-SEC-005`), runtime conformance
 //! evaluation (`PX-CONF-001..003`), scoring, and SARIF/Markdown/terminal rendering.
 
+pub mod autofix;
 pub mod compat;
 pub mod conformance;
+pub mod custom_rules;
 pub mod diff;
 pub mod error;
+pub mod html;
 pub mod model;
 pub mod multi;
 pub mod report;
@@ -19,15 +22,19 @@ pub mod score;
 pub mod security;
 pub mod tokens;
 
+pub use autofix::{AppliedFix, FixReport, autofix_snapshot};
 pub use compat::{Provider, check_compatibility};
 pub use conformance::{
-    ConformanceObservation, ProbeOutcome, detect_error_leak, evaluate_conformance,
+    ConformanceObservation, InitConformanceMeta, OutputSchemaCheck, ProbeOutcome,
+    detect_error_leak, evaluate_conformance,
 };
+pub use custom_rules::{CustomRule, CustomRuleSet, RuleSurface, evaluate_custom_rules};
 pub use diff::{
     ChangeKind, ContractChange, DiffOptions, DiffReport, SemVerBump, diff_snapshots,
     diff_snapshots_with_options,
 };
 pub use error::CoreError;
+pub use html::{render_html, render_multi_html};
 pub use model::{
     ContractSnapshot, PromptContract, ResourceContract, ServerIdentity, ToolAnnotations,
     ToolContract,

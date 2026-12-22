@@ -446,7 +446,7 @@ fn has_suspicious_unicode(text: &str) -> bool {
     text.chars().any(is_suspicious_unicode_char)
 }
 
-fn is_suspicious_unicode_char(ch: char) -> bool {
+pub(crate) fn is_suspicious_unicode_char(ch: char) -> bool {
     let code = ch as u32;
     matches!(
         code,
@@ -464,7 +464,7 @@ fn has_ansi_escape(text: &str) -> bool {
     text.contains('\x1b')
 }
 
-fn looks_mutating(name: &str) -> bool {
+pub(crate) fn looks_mutating(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     MUTATING_PREFIXES
         .iter()

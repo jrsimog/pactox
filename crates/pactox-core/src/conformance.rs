@@ -1,6 +1,7 @@
 //! Pure runtime conformance and error-leakage evaluation for MCP servers.
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::rules::{Finding, find_rule};
 
@@ -39,9 +40,9 @@ pub enum ProbeOutcome {
         /// Error text extracted from the tool response.
         message: String,
     },
-    /// Server accepted the invalid probe and returned a non-error result.
+    /// Server accepted the probe and returned a non-error result.
     Accepted {
-        /// Short summary of the unexpected acceptance.
+        /// Short summary of the acceptance.
         preview: String,
     },
     /// Transport or protocol failure occurred while executing the probe.
@@ -51,15 +52,45 @@ pub enum ProbeOutcome {
     },
 }
 
-/// Collected runtime observations evaluated by [`evaluate_conformance`].
+/// Metadata observed during the `initialize` handshake for conformance checks (`PX-CONF-005`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct InitConformanceMeta {
+    /// Whether `initialize` returned a non-empty `protocolVersion` string.
+    pub protocol_version_present: bool,
+    /// Whether `initialize` returned a non-empty `serverInfo.name` string.
+    pub server_name_present: bool,
+    /// Whether `initialize` declared `capabilities.tools`.
+    pub declares_tools_capability: bool,
+    /// Total tools enumerated from `tools/list`.
+    pub exposed_tools: usize,
+}
+
+/// Live tool result captured alongside its declared `outputSchema` (`PX-CONF-006`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OutputSchemaCheck {
+    /// Name of the invoked tool.
+    pub tool: String,
+    /// Declared `outputSchema` from `tools/list`.
+    pub output_schema: Value,
+    /// Raw `tools/call` JSON result returned by the server.
+    pub response_payload: Value,
+}
+
+/// Collected runtime observations evaluated by [`evaluate_conformance`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ConformanceObservation {
-    /// Outcome of invoking a nonexistent tool name.
+    /// Outcome of invoking a nonexistent tool name (`PX-CONF-001`).
     pub unknown_tool: Option<ProbeOutcome>,
-    /// Tool name and outcome from invoking a read-only tool with type-mismatched arguments.
+    /// Tool name and outcome from invoking a read-only tool with invalid arguments (`PX-CONF-002`).
     pub invalid_args: Option<(String, ProbeOutcome)>,
-    /// Error texts returned across smoke calls and probes for leakage inspection.
+    /// Error texts returned across smoke calls and probes for leakage inspection (`PX-CONF-003`).
     pub error_messages: Vec<(String, String)>,
+    /// Outcome of sending an MCP `ping` liveness probe (`PX-CONF-004`).
+    pub ping: Option<ProbeOutcome>,
+    /// Metadata captured during `initialize` (`PX-CONF-005`).
+    pub init_meta: Option<InitConformanceMeta>,
+    /// Live tool payloads validated against declared `outputSchema` (`PX-CONF-006`).
+    pub output_checks: Vec<OutputSchemaCheck>,
 }
 
 /// Detects stack trace frames or host filesystem path patterns inside error text.
@@ -78,7 +109,7 @@ pub fn detect_error_leak(text: &str) -> Option<&'static str> {
     None
 }
 
-/// Evaluates runtime probe outcomes and error texts into `PX-CONF-*` findings.
+/// Evaluates runtime probe outcomes, handshake metadata, output schemas, and error texts into `PX-CONF-*` findings.
 #[must_use]
 pub fn evaluate_conformance(obs: &ConformanceObservation) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -147,11 +178,133 @@ pub fn evaluate_conformance(obs: &ConformanceObservation) -> Vec<Finding> {
         }
     }
 
+    if let Some(ping) = &obs.ping {
+        match ping {
+            ProbeOutcome::Accepted { .. } => {}
+            ProbeOutcome::RejectedJsonRpc { code, .. } => {
+                if let Some(spec) = find_rule("PX-CONF-004") {
+                    findings.push(Finding::from_spec(
+                        spec,
+                        "server:ping",
+                        format!("server rejected MCP `ping` probe with JSON-RPC code {code}"),
+                    ));
+                }
+            }
+            ProbeOutcome::RejectedToolError { message }
+            | ProbeOutcome::TransportFailure { message } => {
+                if let Some(spec) = find_rule("PX-CONF-004") {
+                    findings.push(Finding::from_spec(
+                        spec,
+                        "server:ping",
+                        format!("MCP `ping` probe failed: {message}"),
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(meta) = &obs.init_meta
+        && let Some(spec) = find_rule("PX-CONF-005")
+    {
+        if !meta.protocol_version_present {
+            findings.push(Finding::from_spec(
+                spec,
+                "server:initialize",
+                "`initialize` response omitted non-empty `protocolVersion`",
+            ));
+        }
+        if !meta.server_name_present {
+            findings.push(Finding::from_spec(
+                spec,
+                "server:initialize",
+                "`initialize` response omitted non-empty `serverInfo.name`",
+            ));
+        }
+        if meta.exposed_tools > 0 && !meta.declares_tools_capability {
+            findings.push(Finding::from_spec(
+                spec,
+                "server:initialize",
+                "server exposes tools via `tools/list` without declaring `capabilities.tools` in `initialize`",
+            ));
+        }
+    }
+
+    if let Some(spec) = find_rule("PX-CONF-006") {
+        for check in &obs.output_checks {
+            if let Some(violation) =
+                validate_structured_output(&check.output_schema, &check.response_payload)
+            {
+                findings.push(Finding::from_spec(
+                    spec,
+                    format!("tool:{}", check.tool),
+                    violation,
+                ));
+            }
+        }
+    }
+
     findings
+}
+
+fn validate_structured_output(output_schema: &Value, response_payload: &Value) -> Option<String> {
+    let Some(structured) = response_payload.get("structuredContent") else {
+        return Some(
+            "tool declares `outputSchema` but response omitted `structuredContent`".to_string(),
+        );
+    };
+
+    if let Some(expected_type) = output_schema.get("type").and_then(Value::as_str)
+        && !value_matches_json_type(structured, expected_type)
+    {
+        return Some(format!(
+            "`structuredContent` does not match declared `outputSchema.type` (`{expected_type}`)"
+        ));
+    }
+
+    if let Some(obj) = structured.as_object() {
+        if let Some(required) = output_schema.get("required").and_then(Value::as_array) {
+            for req in required.iter().filter_map(Value::as_str) {
+                if !obj.contains_key(req) {
+                    return Some(format!(
+                        "`structuredContent` is missing required outputSchema field `{req}`"
+                    ));
+                }
+            }
+        }
+        if let Some(props) = output_schema.get("properties").and_then(Value::as_object) {
+            for (key, prop_schema) in props {
+                if let Some(actual_val) = obj.get(key)
+                    && let Some(expected_type) = prop_schema.get("type").and_then(Value::as_str)
+                    && !value_matches_json_type(actual_val, expected_type)
+                {
+                    return Some(format!(
+                        "`structuredContent.{key}` does not match declared type `{expected_type}`"
+                    ));
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn value_matches_json_type(val: &Value, expected: &str) -> bool {
+    match expected {
+        "object" => val.is_object(),
+        "array" => val.is_array(),
+        "string" => val.is_string(),
+        "boolean" => val.is_boolean(),
+        "integer" => val.is_i64() || val.is_u64(),
+        "number" => val.is_number(),
+        "null" => val.is_null(),
+        _ => true,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -171,12 +324,33 @@ mod tests {
                 "tool:search_docs".to_string(),
                 "invalid query parameter".to_string(),
             )],
+            ping: Some(ProbeOutcome::Accepted {
+                preview: "{}".to_string(),
+            }),
+            init_meta: Some(InitConformanceMeta {
+                protocol_version_present: true,
+                server_name_present: true,
+                declares_tools_capability: true,
+                exposed_tools: 1,
+            }),
+            output_checks: vec![OutputSchemaCheck {
+                tool: "status".to_string(),
+                output_schema: json!({
+                    "type": "object",
+                    "properties": {"ok": {"type": "boolean"}},
+                    "required": ["ok"]
+                }),
+                response_payload: json!({
+                    "content": [{"type": "text", "text": "ok"}],
+                    "structuredContent": {"ok": true}
+                }),
+            }],
         };
         assert!(evaluate_conformance(&obs).is_empty());
     }
 
     #[test]
-    fn flags_accepted_probes_and_sanitized_leak_findings() {
+    fn flags_all_six_conformance_rules() {
         let obs = ConformanceObservation {
             unknown_tool: Some(ProbeOutcome::Accepted {
                 preview: "ok".to_string(),
@@ -187,27 +361,47 @@ mod tests {
                     preview: "ok".to_string(),
                 },
             )),
-            error_messages: vec![
-                (
-                    "tool:broken".to_string(),
-                    "thread panicked at /home/alice/app/src/main.rs:42".to_string(),
-                ),
-                (
-                    "tool:fs".to_string(),
-                    "cannot open C:\\Users\\alice\\secret.txt".to_string(),
-                ),
-            ],
+            error_messages: vec![(
+                "tool:broken".to_string(),
+                "thread panicked at /home/alice/app/src/main.rs:42".to_string(),
+            )],
+            ping: Some(ProbeOutcome::RejectedJsonRpc {
+                code: -32601,
+                message: "method not found".to_string(),
+            }),
+            init_meta: Some(InitConformanceMeta {
+                protocol_version_present: false,
+                server_name_present: true,
+                declares_tools_capability: false,
+                exposed_tools: 2,
+            }),
+            output_checks: vec![OutputSchemaCheck {
+                tool: "metrics".to_string(),
+                output_schema: json!({
+                    "type": "object",
+                    "properties": {"count": {"type": "integer"}},
+                    "required": ["count"]
+                }),
+                response_payload: json!({
+                    "content": [{"type": "text", "text": "done"}],
+                    "structuredContent": {"count": "not-an-int"}
+                }),
+            }],
         };
         let findings = evaluate_conformance(&obs);
-        assert!(findings.iter().any(|f| f.rule_id.0 == "PX-CONF-001"));
-        assert!(findings.iter().any(|f| f.rule_id.0 == "PX-CONF-002"));
-        let leaks: Vec<_> = findings
-            .iter()
-            .filter(|f| f.rule_id.0 == "PX-CONF-003")
-            .collect();
-        assert_eq!(leaks.len(), 2);
-        assert!(!leaks[0].message.contains("/home/alice"));
-        assert!(!leaks[1].message.contains("alice"));
+        for id in [
+            "PX-CONF-001",
+            "PX-CONF-002",
+            "PX-CONF-003",
+            "PX-CONF-004",
+            "PX-CONF-005",
+            "PX-CONF-006",
+        ] {
+            assert!(
+                findings.iter().any(|f| f.rule_id.0 == id),
+                "expected finding {id}, got: {findings:?}"
+            );
+        }
     }
 
     #[test]

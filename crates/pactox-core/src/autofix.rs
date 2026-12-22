@@ -1,0 +1,487 @@
+//! Deterministic, safe autofixes for MCP contract snapshots.
+
+use std::collections::BTreeSet;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::compat::Provider;
+use crate::model::{ContractSnapshot, ToolAnnotations};
+use crate::security::{is_suspicious_unicode_char, looks_mutating};
+
+const MAX_SCHEMA_DEPTH: usize = 64;
+
+/// A single deterministic repair applied to a contract snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppliedFix {
+    /// Rule identifier remediated by this change.
+    pub rule_id: String,
+    /// Affected tool, resource, prompt, or server target.
+    pub target: String,
+    /// Human-readable summary of the applied repair.
+    pub description: String,
+}
+
+/// Repaired canonical snapshot paired with the ordered log of applied fixes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FixReport {
+    /// Canonicalized contract snapshot after applying all safe repairs.
+    pub snapshot: ContractSnapshot,
+    /// List of individual repairs performed.
+    pub fixes: Vec<AppliedFix>,
+}
+
+/// Applies deterministic, low-risk repairs to `snapshot` for the selected `providers`.
+///
+/// Repairs invisible Unicode smuggling (`PX-SEC-001`), raw ANSI escape bytes (`PX-SEC-002`),
+/// duplicate identifiers (`PX-CMP-005`), dangling `required` keys (`PX-CMP-001`),
+/// `additionalProperties` conflicts (`PX-CMP-003`), and contradictory or missing mutating
+/// `ToolAnnotations` (`PX-ANN-001` / `PX-ANN-002`).
+#[must_use]
+pub fn autofix_snapshot(snapshot: &ContractSnapshot, providers: &[Provider]) -> FixReport {
+    let mut fixed = snapshot.clone();
+    let mut fixes = Vec::new();
+
+    let server_target = format!("server:{}", fixed.server.name);
+    scrub_string(&mut fixed.server.name, &server_target, &mut fixes);
+    scrub_string(&mut fixed.server.version, &server_target, &mut fixes);
+    scrub_string(
+        &mut fixed.server.protocol_version,
+        &server_target,
+        &mut fixes,
+    );
+
+    dedup_by_key(&mut fixed.tools, |t| t.name.clone(), "tool", &mut fixes);
+    dedup_by_key(
+        &mut fixed.resources,
+        |r| r.uri.clone(),
+        "resource",
+        &mut fixes,
+    );
+    dedup_by_key(&mut fixed.prompts, |p| p.name.clone(), "prompt", &mut fixes);
+
+    let enforce_openai_strict =
+        providers.contains(&Provider::OpenAiStrict) && !providers.contains(&Provider::Gemini);
+    let strip_gemini_add_props = providers.contains(&Provider::Gemini);
+
+    for tool in &mut fixed.tools {
+        let target = format!("tool:{}", tool.name);
+        scrub_string(&mut tool.name, &target, &mut fixes);
+        scrub_string(&mut tool.description, &target, &mut fixes);
+        scrub_json(&mut tool.input_schema, &target, &mut fixes);
+        if let Some(out_schema) = &mut tool.output_schema {
+            scrub_json(out_schema, &target, &mut fixes);
+        }
+
+        fix_schema_node(
+            &mut tool.input_schema,
+            "inputSchema",
+            &target,
+            strip_gemini_add_props,
+            enforce_openai_strict,
+            0,
+            &mut fixes,
+        );
+        if let Some(out_schema) = &mut tool.output_schema {
+            fix_schema_node(
+                out_schema,
+                "outputSchema",
+                &target,
+                strip_gemini_add_props,
+                enforce_openai_strict,
+                0,
+                &mut fixes,
+            );
+        }
+
+        if looks_mutating(&tool.name) {
+            match &mut tool.annotations {
+                Some(ann) if ann.read_only_hint == Some(true) => {
+                    ann.read_only_hint = Some(false);
+                    if ann.destructive_hint.is_none() {
+                        ann.destructive_hint = Some(true);
+                    }
+                    fixes.push(AppliedFix {
+                        rule_id: "PX-ANN-001".to_string(),
+                        target: target.clone(),
+                        description: "changed contradictory readOnlyHint from true to false"
+                            .to_string(),
+                    });
+                }
+                None => {
+                    tool.annotations = Some(ToolAnnotations {
+                        read_only_hint: Some(false),
+                        destructive_hint: Some(true),
+                        idempotent_hint: None,
+                        open_world_hint: None,
+                    });
+                    fixes.push(AppliedFix {
+                        rule_id: "PX-ANN-002".to_string(),
+                        target: target.clone(),
+                        description:
+                            "added default ToolAnnotations (readOnlyHint: false, destructiveHint: true)"
+                                .to_string(),
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    for resource in &mut fixed.resources {
+        let target = format!("resource:{}", resource.uri);
+        scrub_string(&mut resource.uri, &target, &mut fixes);
+        scrub_string(&mut resource.name, &target, &mut fixes);
+        if let Some(desc) = &mut resource.description {
+            scrub_string(desc, &target, &mut fixes);
+        }
+        if let Some(mime) = &mut resource.mime_type {
+            scrub_string(mime, &target, &mut fixes);
+        }
+    }
+
+    for prompt in &mut fixed.prompts {
+        let target = format!("prompt:{}", prompt.name);
+        scrub_string(&mut prompt.name, &target, &mut fixes);
+        if let Some(desc) = &mut prompt.description {
+            scrub_string(desc, &target, &mut fixes);
+        }
+        for arg in &mut prompt.required_arguments {
+            scrub_string(arg, &target, &mut fixes);
+        }
+    }
+
+    FixReport {
+        snapshot: fixed.canonicalized(),
+        fixes,
+    }
+}
+
+fn dedup_by_key<T>(
+    items: &mut Vec<T>,
+    key_fn: impl Fn(&T) -> String,
+    kind: &str,
+    fixes: &mut Vec<AppliedFix>,
+) {
+    let mut seen = BTreeSet::new();
+    items.retain(|item| {
+        let key = key_fn(item);
+        if seen.insert(key.clone()) {
+            true
+        } else {
+            fixes.push(AppliedFix {
+                rule_id: "PX-CMP-005".to_string(),
+                target: format!("{kind}:{key}"),
+                description: format!("removed duplicate {kind} `{key}`"),
+            });
+            false
+        }
+    });
+}
+
+fn scrub_string(text: &mut String, target: &str, fixes: &mut Vec<AppliedFix>) {
+    let mut had_unicode = false;
+    let mut had_ansi = false;
+    let mut cleaned = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            had_ansi = true;
+            if chars.peek() == Some(&'[') {
+                let _ = chars.next();
+                for seq in chars.by_ref() {
+                    if ('@'..='~').contains(&seq) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if is_suspicious_unicode_char(ch) {
+            had_unicode = true;
+            continue;
+        }
+        cleaned.push(ch);
+    }
+
+    if had_unicode || had_ansi {
+        *text = cleaned;
+        if had_unicode {
+            fixes.push(AppliedFix {
+                rule_id: "PX-SEC-001".to_string(),
+                target: target.to_string(),
+                description: "stripped invisible Unicode control/tag characters".to_string(),
+            });
+        }
+        if had_ansi {
+            fixes.push(AppliedFix {
+                rule_id: "PX-SEC-002".to_string(),
+                target: target.to_string(),
+                description: "stripped raw ANSI escape sequences".to_string(),
+            });
+        }
+    }
+}
+
+fn scrub_json(value: &mut Value, target: &str, fixes: &mut Vec<AppliedFix>) {
+    match value {
+        Value::String(s) => scrub_string(s, target, fixes),
+        Value::Array(items) => {
+            for item in items {
+                scrub_json(item, target, fixes);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                scrub_json(v, target, fixes);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn fix_schema_node(
+    schema: &mut Value,
+    path: &str,
+    target: &str,
+    strip_gemini_add_props: bool,
+    enforce_openai_strict: bool,
+    depth: usize,
+    fixes: &mut Vec<AppliedFix>,
+) {
+    if depth > MAX_SCHEMA_DEPTH {
+        return;
+    }
+    let Some(map) = schema.as_object_mut() else {
+        return;
+    };
+
+    let prop_keys: BTreeSet<String> = map
+        .get("properties")
+        .and_then(Value::as_object)
+        .map(|props| props.keys().cloned().collect())
+        .unwrap_or_default();
+
+    if let Some(Value::Array(required)) = map.get_mut("required") {
+        let mut removed = Vec::new();
+        required.retain(|item| match item.as_str() {
+            Some(key) if prop_keys.contains(key) => true,
+            Some(key) => {
+                removed.push(key.to_string());
+                false
+            }
+            None => true,
+        });
+        for key in removed {
+            fixes.push(AppliedFix {
+                rule_id: "PX-CMP-001".to_string(),
+                target: target.to_string(),
+                description: format!("removed dangling required key `{key}` at `{path}`"),
+            });
+        }
+    }
+
+    if strip_gemini_add_props && map.remove("additionalProperties").is_some() {
+        fixes.push(AppliedFix {
+            rule_id: "PX-CMP-003".to_string(),
+            target: target.to_string(),
+            description: format!("removed Gemini-incompatible `additionalProperties` at `{path}`"),
+        });
+    } else if enforce_openai_strict {
+        let is_obj = map.get("type").is_some_and(|ty| match ty {
+            Value::String(s) => s == "object",
+            Value::Array(items) => items.iter().any(|v| v.as_str() == Some("object")),
+            _ => false,
+        }) || map.contains_key("properties");
+        if is_obj && map.get("additionalProperties").and_then(Value::as_bool) != Some(false) {
+            map.insert("additionalProperties".to_string(), Value::Bool(false));
+            fixes.push(AppliedFix {
+                rule_id: "PX-CMP-003".to_string(),
+                target: target.to_string(),
+                description: format!("set `additionalProperties: false` at `{path}`"),
+            });
+        }
+    }
+
+    for map_keyword in ["properties", "patternProperties", "$defs", "definitions"] {
+        if let Some(Value::Object(entries)) = map.get_mut(map_keyword) {
+            let keys: Vec<String> = entries.keys().cloned().collect();
+            for key in keys {
+                if let Some(child) = entries.get_mut(&key) {
+                    let child_path = format!("{path}.{map_keyword}.{key}");
+                    fix_schema_node(
+                        child,
+                        &child_path,
+                        target,
+                        strip_gemini_add_props,
+                        enforce_openai_strict,
+                        depth + 1,
+                        fixes,
+                    );
+                }
+            }
+        }
+    }
+
+    if let Some(items) = map.get_mut("items") {
+        match items {
+            Value::Object(_) => {
+                let child_path = format!("{path}.items");
+                fix_schema_node(
+                    items,
+                    &child_path,
+                    target,
+                    strip_gemini_add_props,
+                    enforce_openai_strict,
+                    depth + 1,
+                    fixes,
+                );
+            }
+            Value::Array(list) => {
+                for (idx, child) in list.iter_mut().enumerate() {
+                    let child_path = format!("{path}.items[{idx}]");
+                    fix_schema_node(
+                        child,
+                        &child_path,
+                        target,
+                        strip_gemini_add_props,
+                        enforce_openai_strict,
+                        depth + 1,
+                        fixes,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for array_keyword in ["prefixItems", "anyOf", "oneOf", "allOf"] {
+        if let Some(Value::Array(list)) = map.get_mut(array_keyword) {
+            for (idx, child) in list.iter_mut().enumerate() {
+                let child_path = format!("{path}.{array_keyword}[{idx}]");
+                fix_schema_node(
+                    child,
+                    &child_path,
+                    target,
+                    strip_gemini_add_props,
+                    enforce_openai_strict,
+                    depth + 1,
+                    fixes,
+                );
+            }
+        }
+    }
+
+    for single_keyword in ["not", "if", "then", "else"] {
+        if let Some(child) = map.get_mut(single_keyword) {
+            let child_path = format!("{path}.{single_keyword}");
+            fix_schema_node(
+                child,
+                &child_path,
+                target,
+                strip_gemini_add_props,
+                enforce_openai_strict,
+                depth + 1,
+                fixes,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::compat::check_compatibility;
+    use crate::model::{ServerIdentity, ToolContract};
+    use crate::security::scan_security;
+
+    #[test]
+    fn autofix_repairs_unicode_ansi_dangling_required_add_props_dups_and_annotations() {
+        let broken = ContractSnapshot {
+            schema_version: "1".to_string(),
+            server: ServerIdentity {
+                name: "demo\u{200b}".to_string(),
+                version: "1.0.0".to_string(),
+                protocol_version: "2026-07-28".to_string(),
+            },
+            tools: vec![
+                ToolContract {
+                    name: "delete_record".to_string(),
+                    description: "Delete \x1b[31mrecord\x1b[0m safely".to_string(),
+                    input_schema: json!({
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "id": {"type": "string"}
+                        },
+                        "required": ["id", "ghost"]
+                    }),
+                    output_schema: None,
+                    annotations: Some(ToolAnnotations {
+                        read_only_hint: Some(true),
+                        ..ToolAnnotations::default()
+                    }),
+                },
+                ToolContract {
+                    name: "delete_record".to_string(),
+                    description: "Duplicate".to_string(),
+                    input_schema: json!({"type": "object", "properties": {}}),
+                    output_schema: None,
+                    annotations: None,
+                },
+                ToolContract {
+                    name: "send_mail".to_string(),
+                    description: "Send mail".to_string(),
+                    input_schema: json!({"type": "object", "properties": {}}),
+                    output_schema: None,
+                    annotations: None,
+                },
+            ],
+            resources: vec![],
+            prompts: vec![],
+        };
+
+        let report = autofix_snapshot(&broken, Provider::default_profiles());
+        assert!(report.fixes.len() >= 6);
+        assert!(
+            check_compatibility(&report.snapshot, Provider::default_profiles()).is_empty(),
+            "remaining compat findings: {:?}",
+            check_compatibility(&report.snapshot, Provider::default_profiles())
+        );
+        assert!(
+            scan_security(&report.snapshot).is_empty(),
+            "remaining security findings: {:?}",
+            scan_security(&report.snapshot)
+        );
+    }
+
+    #[test]
+    fn autofix_supports_openai_strict_mode() {
+        let snap = ContractSnapshot {
+            schema_version: "1".to_string(),
+            server: ServerIdentity {
+                name: "strict".to_string(),
+                version: "1.0.0".to_string(),
+                protocol_version: "2026-07-28".to_string(),
+            },
+            tools: vec![ToolContract {
+                name: "lookup".to_string(),
+                description: "Lookup".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}}
+                }),
+                output_schema: None,
+                annotations: None,
+            }],
+            resources: vec![],
+            prompts: vec![],
+        };
+
+        let report = autofix_snapshot(&snap, &[Provider::OpenAiStrict]);
+        assert!(check_compatibility(&report.snapshot, &[Provider::OpenAiStrict]).is_empty());
+    }
+}

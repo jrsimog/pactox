@@ -393,6 +393,7 @@ async fn run_conformance_probes<C: SmokeCaller>(
         unknown_tool: Some(unknown_outcome),
         invalid_args,
         error_messages,
+        ..ConformanceObservation::default()
     })
 }
 

@@ -347,6 +347,46 @@ pub const RULE_CATALOG: &[RuleSpec] = &[
         rationale: "Exposing internal stack traces, backtraces, or local filesystem paths inside error responses assists reconnaissance and leaks environment details to LLM context windows.",
         remediation: "Return concise, sanitized error messages to MCP callers and write full diagnostics only to server-side logs.",
     },
+    RuleSpec {
+        id: "PX-CONF-004",
+        category: RuleCategory::Conformance,
+        severity: Severity::Medium,
+        title: "Server failed or rejected MCP ping liveness probe",
+        rationale: "The MCP specification expects servers to respond to `ping` requests with an empty object so clients and supervisors can verify session liveness.",
+        remediation: "Handle JSON-RPC `ping` requests by returning `{}` without errors or hangs.",
+    },
+    RuleSpec {
+        id: "PX-CONF-005",
+        category: RuleCategory::Conformance,
+        severity: Severity::Medium,
+        title: "Initialize handshake omitted required identity or tool capabilities",
+        rationale: "Clients rely on `protocolVersion`, `serverInfo.name`, and declared `capabilities.tools` during `initialize` to negotiate features accurately.",
+        remediation: "Return non-empty `protocolVersion` and `serverInfo.name`, and declare `capabilities.tools` whenever exposing tools.",
+    },
+    RuleSpec {
+        id: "PX-CONF-006",
+        category: RuleCategory::Conformance,
+        severity: Severity::High,
+        title: "Live tool response violated declared outputSchema",
+        rationale: "When a tool advertises an `outputSchema`, callers expect `structuredContent` conforming to the declared JSON Schema types and required fields.",
+        remediation: "Return `structuredContent` matching `outputSchema` or update the schema to match actual runtime output.",
+    },
+    RuleSpec {
+        id: "PX-AI-001",
+        category: RuleCategory::Security,
+        severity: Severity::High,
+        title: "BYOK semantic analyzer flagged potential paraphrased prompt injection",
+        rationale: "Reworded or indirect instructions embedded in tool metadata can manipulate model actions even without explicit tags or invisible characters.",
+        remediation: "Rewrite flagged descriptions to document factual tool behavior only, without behavioral directives to the assistant.",
+    },
+    RuleSpec {
+        id: "PX-AI-002",
+        category: RuleCategory::Security,
+        severity: Severity::Medium,
+        title: "BYOK semantic analyzer flagged ambiguous overlap between tools",
+        rationale: "Tools with heavily overlapping descriptions degrade LLM routing reliability and can cause unintended tool execution.",
+        remediation: "Clarify boundaries between overlapping tools or merge redundant operations.",
+    },
 ];
 
 /// Looks up a rule specification by exact ID.
@@ -371,6 +411,12 @@ mod tests {
         assert!(find_rule("PX-CONF-001").is_some());
         assert!(find_rule("PX-CONF-002").is_some());
         assert!(find_rule("PX-CONF-003").is_some());
+        assert!(find_rule("PX-CONF-004").is_some());
+        assert!(find_rule("PX-CONF-005").is_some());
+        assert!(find_rule("PX-CONF-006").is_some());
+        assert!(find_rule("PX-AI-001").is_some());
+        assert!(find_rule("PX-AI-002").is_some());
+        assert_eq!(RULE_CATALOG.len(), 27);
         assert!(find_rule("PX-DOES-NOT-EXIST").is_none());
     }
 }
