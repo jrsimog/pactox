@@ -4,12 +4,14 @@
 //! credential redaction, safe read-only smoke execution, and runtime
 //! conformance probes (`PX-CONF-001..003`) isolated from `pactox-core`.
 
+pub mod ai;
 pub mod error;
 pub mod http;
 mod protocol;
 pub mod smoke;
 pub mod stdio;
 
+pub use ai::{AiAuditConfig, AiProvider, run_ai_audit, run_ai_audit_async};
 pub use error::TransportError;
 pub use http::{
     HttpConfig, capture_http_snapshot, capture_http_snapshot_async, parse_http_header,

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use pactox_core::ContractSnapshot;
+use pactox_core::{ContractSnapshot, InitConformanceMeta};
 use serde_json::{Value, json};
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -15,8 +15,8 @@ use tokio::task::JoinHandle;
 use crate::error::TransportError;
 use crate::protocol::{
     MAX_LINE_BYTES, MAX_PAGES, build_initialize_params, extract_jsonrpc_result,
-    parse_prompt_contract, parse_resource_contract, parse_server_identity, parse_tool_contract,
-    redact_header_value, redact_url_credentials,
+    parse_init_conformance_meta, parse_prompt_contract, parse_resource_contract,
+    parse_server_identity, parse_tool_contract, redact_header_value, redact_url_credentials,
 };
 
 const MAX_STDERR_BYTES: usize = 2048;
@@ -193,6 +193,7 @@ pub(crate) struct StdioSession {
     reader: Option<BufReader<ChildStdout>>,
     stderr_task: Option<JoinHandle<String>>,
     next_id: i64,
+    last_init_meta: InitConformanceMeta,
 }
 
 impl StdioSession {
@@ -245,6 +246,7 @@ impl StdioSession {
             reader: Some(BufReader::new(stdout)),
             stderr_task,
             next_id: 1,
+            last_init_meta: InitConformanceMeta::default(),
         })
     }
 
@@ -263,7 +265,41 @@ impl StdioSession {
                 "stdio writer was already closed".to_string(),
             ));
         };
-        run_mcp_session_with_id(reader, writer, &mut self.next_id, timeout).await
+        let (outcome, init_meta) =
+            run_mcp_session_with_id(reader, writer, &mut self.next_id, timeout).await?;
+        self.last_init_meta = init_meta;
+        Ok(outcome)
+    }
+
+    /// Returns conformance metadata observed during the last `initialize` handshake.
+    pub(crate) fn init_meta(&self) -> InitConformanceMeta {
+        self.last_init_meta.clone()
+    }
+
+    /// Sends an MCP `ping` liveness probe on an initialized session.
+    pub(crate) async fn ping(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<Value>, TransportError> {
+        let Some(reader) = self.reader.as_mut() else {
+            return Err(TransportError::Protocol(
+                "stdio reader was already closed".to_string(),
+            ));
+        };
+        let Some(writer) = self.stdin.as_mut() else {
+            return Err(TransportError::Protocol(
+                "stdio writer was already closed".to_string(),
+            ));
+        };
+        send_rpc(
+            reader,
+            writer,
+            &mut self.next_id,
+            "ping",
+            json!({}),
+            timeout,
+        )
+        .await
     }
 
     /// Calls a single tool via `tools/call` on an initialized session.
@@ -330,7 +366,8 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut next_id = 1;
-    run_mcp_session_with_id(reader, writer, &mut next_id, timeout).await
+    let (outcome, _) = run_mcp_session_with_id(reader, writer, &mut next_id, timeout).await?;
+    Ok(outcome)
 }
 
 async fn run_mcp_session_with_id<R, W>(
@@ -338,7 +375,7 @@ async fn run_mcp_session_with_id<R, W>(
     writer: &mut W,
     next_id: &mut i64,
     timeout: Duration,
-) -> Result<CaptureOutcome, TransportError>
+) -> Result<(CaptureOutcome, InitConformanceMeta), TransportError>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -367,7 +404,8 @@ where
     let tool_values =
         fetch_paginated_list(reader, writer, next_id, "tools/list", "tools", timeout).await?;
     let tools_list_ms = u64::try_from(tools_start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let tools = tool_values.iter().filter_map(parse_tool_contract).collect();
+    let tools: Vec<_> = tool_values.iter().filter_map(parse_tool_contract).collect();
+    let init_meta = parse_init_conformance_meta(&init_result, tools.len());
 
     let resources = if capabilities.and_then(|c| c.get("resources")).is_some() {
         fetch_paginated_list(
@@ -396,19 +434,22 @@ where
         Vec::new()
     };
 
-    Ok(CaptureOutcome {
-        snapshot: ContractSnapshot {
-            schema_version: "1".to_string(),
-            server,
-            tools,
-            resources,
-            prompts,
+    Ok((
+        CaptureOutcome {
+            snapshot: ContractSnapshot {
+                schema_version: "1".to_string(),
+                server,
+                tools,
+                resources,
+                prompts,
+            },
+            timing: CaptureTiming {
+                initialize_ms,
+                tools_list_ms,
+            },
         },
-        timing: CaptureTiming {
-            initialize_ms,
-            tools_list_ms,
-        },
-    })
+        init_meta,
+    ))
 }
 
 async fn fetch_paginated_list<R, W>(

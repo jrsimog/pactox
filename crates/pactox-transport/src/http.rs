@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use pactox_core::ContractSnapshot;
+use pactox_core::{ContractSnapshot, InitConformanceMeta};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Value, json};
@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use crate::error::TransportError;
 use crate::protocol::{
     MAX_LINE_BYTES, MAX_PAGES, PROTOCOL_VERSION, build_initialize_params, extract_jsonrpc_result,
-    parse_prompt_contract, parse_resource_contract, parse_server_identity, parse_tool_contract,
-    redact_url_credentials,
+    parse_init_conformance_meta, parse_prompt_contract, parse_resource_contract,
+    parse_server_identity, parse_tool_contract, redact_url_credentials,
 };
 use crate::stdio::{CaptureOutcome, CaptureTiming};
 
@@ -108,6 +108,7 @@ pub(crate) struct HttpMcpSession {
     timeout: Duration,
     next_id: i64,
     mode: TransportMode,
+    last_init_meta: InitConformanceMeta,
 }
 
 enum TransportMode {
@@ -147,6 +148,7 @@ impl HttpMcpSession {
             timeout: config.timeout,
             next_id: 1,
             mode: TransportMode::Streamable,
+            last_init_meta: InitConformanceMeta::default(),
         })
     }
 
@@ -165,7 +167,8 @@ impl HttpMcpSession {
         let tools_start = Instant::now();
         let tool_values = self.fetch_paginated_list("tools/list", "tools").await?;
         let tools_list_ms = u64::try_from(tools_start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let tools = tool_values.iter().filter_map(parse_tool_contract).collect();
+        let tools: Vec<_> = tool_values.iter().filter_map(parse_tool_contract).collect();
+        self.last_init_meta = parse_init_conformance_meta(&init_result, tools.len());
 
         let resources = if capabilities.and_then(|c| c.get("resources")).is_some() {
             self.fetch_paginated_list("resources/list", "resources")
@@ -213,6 +216,16 @@ impl HttpMcpSession {
             "arguments": arguments
         });
         self.send_rpc("tools/call", params).await
+    }
+
+    /// Sends an MCP `ping` liveness probe on an initialized session.
+    pub(crate) async fn ping(&mut self) -> Result<Option<Value>, TransportError> {
+        self.send_rpc("ping", json!({})).await
+    }
+
+    /// Returns conformance metadata observed during the last `initialize` handshake.
+    pub(crate) fn init_meta(&self) -> InitConformanceMeta {
+        self.last_init_meta.clone()
     }
 
     /// Performs best-effort Streamable HTTP session termination.

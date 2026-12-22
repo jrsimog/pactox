@@ -1,7 +1,8 @@
 //! Shared MCP JSON-RPC 2.0 protocol parsing and credential redaction helpers.
 
 use pactox_core::{
-    PromptContract, ResourceContract, ServerIdentity, ToolAnnotations, ToolContract,
+    InitConformanceMeta, PromptContract, ResourceContract, ServerIdentity, ToolAnnotations,
+    ToolContract,
 };
 use serde_json::{Value, json};
 
@@ -59,6 +60,33 @@ pub(crate) fn parse_server_identity(init_result: &Value) -> ServerIdentity {
             .and_then(Value::as_str)
             .unwrap_or(PROTOCOL_VERSION)
             .to_string(),
+    }
+}
+
+/// Extracts raw handshake conformance flags from an `initialize` result payload.
+pub(crate) fn parse_init_conformance_meta(
+    init_result: &Value,
+    exposed_tools: usize,
+) -> InitConformanceMeta {
+    let protocol_version_present = init_result
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let server_name_present = init_result
+        .get("serverInfo")
+        .and_then(|s| s.get("name"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let declares_tools_capability = init_result
+        .get("capabilities")
+        .and_then(|c| c.get("tools"))
+        .is_some_and(|v| !v.is_null());
+
+    InitConformanceMeta {
+        protocol_version_present,
+        server_name_present,
+        declares_tools_capability,
+        exposed_tools,
     }
 }
 

@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use pactox_core::{
-    ConformanceObservation, ContractSnapshot, Finding, ProbeOutcome, ToolContract,
-    evaluate_conformance,
+    ConformanceObservation, ContractSnapshot, Finding, InitConformanceMeta, OutputSchemaCheck,
+    ProbeOutcome, ToolContract, evaluate_conformance,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -295,6 +295,10 @@ trait SmokeCaller {
         name: &str,
         arguments: &Value,
     ) -> Result<Option<Value>, TransportError>;
+
+    async fn ping(&mut self) -> Result<Option<Value>, TransportError>;
+
+    fn init_meta(&self) -> InitConformanceMeta;
 }
 
 struct StdioCaller<'a> {
@@ -310,6 +314,14 @@ impl SmokeCaller for StdioCaller<'_> {
     ) -> Result<Option<Value>, TransportError> {
         self.session.call_tool(name, arguments, self.timeout).await
     }
+
+    async fn ping(&mut self) -> Result<Option<Value>, TransportError> {
+        self.session.ping(self.timeout).await
+    }
+
+    fn init_meta(&self) -> InitConformanceMeta {
+        self.session.init_meta()
+    }
 }
 
 impl SmokeCaller for HttpMcpSession {
@@ -320,6 +332,14 @@ impl SmokeCaller for HttpMcpSession {
     ) -> Result<Option<Value>, TransportError> {
         HttpMcpSession::call_tool(self, name, arguments).await
     }
+
+    async fn ping(&mut self) -> Result<Option<Value>, TransportError> {
+        HttpMcpSession::ping(self).await
+    }
+
+    fn init_meta(&self) -> InitConformanceMeta {
+        HttpMcpSession::init_meta(self)
+    }
 }
 
 async fn execute_smoke_calls<C: SmokeCaller>(
@@ -329,6 +349,7 @@ async fn execute_smoke_calls<C: SmokeCaller>(
 ) -> SmokeReport {
     let targets = select_target_tools(snapshot, options.read_only_only);
     let mut results = Vec::with_capacity(targets.len());
+    let mut output_checks = Vec::new();
 
     for tool in targets {
         let args = match build_safe_smoke_arguments(tool) {
@@ -349,11 +370,22 @@ async fn execute_smoke_calls<C: SmokeCaller>(
         let start = Instant::now();
         let call_res = caller.call_tool(&tool.name, &args).await;
         let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if options.check_conformance
+            && let Ok(Some(payload)) = &call_res
+            && payload.get("isError").and_then(Value::as_bool) != Some(true)
+            && let Some(output_schema) = &tool.output_schema
+        {
+            output_checks.push(OutputSchemaCheck {
+                tool: tool.name.clone(),
+                output_schema: output_schema.clone(),
+                response_payload: payload.clone(),
+            });
+        }
         results.push(classify_tool_call(&tool.name, elapsed_ms, call_res));
     }
 
     let conformance_findings = if options.check_conformance {
-        run_conformance_probes(caller, snapshot, &results).await
+        run_conformance_probes(caller, snapshot, &results, output_checks).await
     } else {
         Vec::new()
     };
@@ -365,6 +397,7 @@ async fn run_conformance_probes<C: SmokeCaller>(
     caller: &mut C,
     snapshot: &ContractSnapshot,
     smoke_results: &[SmokeToolResult],
+    output_checks: Vec<OutputSchemaCheck>,
 ) -> Vec<Finding> {
     let mut error_messages = Vec::new();
     for item in smoke_results {
@@ -389,11 +422,16 @@ async fn run_conformance_probes<C: SmokeCaller>(
         None => None,
     };
 
+    let ping_outcome = classify_probe_outcome(caller.ping().await);
+    record_probe_error("server:ping", &ping_outcome, &mut error_messages);
+
     evaluate_conformance(&ConformanceObservation {
         unknown_tool: Some(unknown_outcome),
         invalid_args,
         error_messages,
-        ..ConformanceObservation::default()
+        ping: Some(ping_outcome),
+        init_meta: Some(caller.init_meta()),
+        output_checks,
     })
 }
 
@@ -856,6 +894,9 @@ done
         accept_unknown: bool,
         accept_invalid: bool,
         leak_error: bool,
+        fail_ping: bool,
+        omit_tools_cap: bool,
+        bad_output_schema: bool,
     }
 
     impl SmokeCaller for MockConformanceCaller {
@@ -889,7 +930,33 @@ done
                     message,
                 });
             }
-            Ok(Some(json!({"content": [{"type": "text", "text": "ok"}]})))
+            if self.bad_output_schema {
+                return Ok(Some(json!({
+                    "content": [{"type": "text", "text": "ok"}],
+                    "structuredContent": {"found": "not-a-bool"}
+                })));
+            }
+            Ok(Some(json!({
+                "content": [{"type": "text", "text": "ok"}],
+                "structuredContent": {"found": true}
+            })))
+        }
+
+        async fn ping(&mut self) -> Result<Option<Value>, TransportError> {
+            if self.fail_ping {
+                Ok(None)
+            } else {
+                Ok(Some(json!({})))
+            }
+        }
+
+        fn init_meta(&self) -> InitConformanceMeta {
+            InitConformanceMeta {
+                protocol_version_present: true,
+                server_name_present: true,
+                declares_tools_capability: !self.omit_tools_cap,
+                exposed_tools: 1,
+            }
         }
     }
 
@@ -909,7 +976,11 @@ done
                     "properties": {"id": {"type": "string", "default": "abc"}},
                     "required": ["id"]
                 }),
-                output_schema: None,
+                output_schema: Some(json!({
+                    "type": "object",
+                    "properties": {"found": {"type": "boolean"}},
+                    "required": ["found"]
+                })),
                 annotations: Some(ToolAnnotations {
                     read_only_hint: Some(true),
                     ..ToolAnnotations::default()
@@ -926,6 +997,9 @@ done
             accept_unknown: false,
             accept_invalid: false,
             leak_error: false,
+            fail_ping: false,
+            omit_tools_cap: false,
+            bad_output_schema: false,
         };
         let report = execute_smoke_calls(
             &mut caller,
@@ -947,6 +1021,9 @@ done
             accept_unknown: true,
             accept_invalid: true,
             leak_error: false,
+            fail_ping: true,
+            omit_tools_cap: true,
+            bad_output_schema: true,
         };
         let report = execute_smoke_calls(
             &mut bad_accept,
@@ -957,23 +1034,29 @@ done
             },
         )
         .await;
-        assert!(
-            report
-                .conformance_findings
-                .iter()
-                .any(|f| f.rule_id.0 == "PX-CONF-001")
-        );
-        assert!(
-            report
-                .conformance_findings
-                .iter()
-                .any(|f| f.rule_id.0 == "PX-CONF-002")
-        );
+        for rule in [
+            "PX-CONF-001",
+            "PX-CONF-002",
+            "PX-CONF-004",
+            "PX-CONF-005",
+            "PX-CONF-006",
+        ] {
+            assert!(
+                report
+                    .conformance_findings
+                    .iter()
+                    .any(|f| f.rule_id.0 == rule),
+                "missing {rule}"
+            );
+        }
 
         let mut leaking = MockConformanceCaller {
             accept_unknown: false,
             accept_invalid: false,
             leak_error: true,
+            fail_ping: false,
+            omit_tools_cap: false,
+            bad_output_schema: false,
         };
         let leak_report = execute_smoke_calls(
             &mut leaking,
