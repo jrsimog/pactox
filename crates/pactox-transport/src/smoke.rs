@@ -47,7 +47,7 @@ const UNKNOWN_PROBE_TOOL: &str = "__pactox_nonexistent_tool__";
 pub struct SmokeOptions {
     /// Restrict smoke execution to tools explicitly annotated `readOnlyHint: true`.
     pub read_only_only: bool,
-    /// Run safe runtime conformance probes (`PX-CONF-001..003`).
+    /// Run safe runtime conformance probes (`PX-CONF-001..006`).
     pub check_conformance: bool,
 }
 

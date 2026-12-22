@@ -173,7 +173,7 @@ pub struct SmokeConfig {
     pub timeout_seconds: u64,
     /// Restrict smoke selection to tools explicitly marked `readOnlyHint: true`.
     pub read_only_only: bool,
-    /// Run safe runtime conformance probes (`PX-CONF-001..003`) during `smoke --execute`.
+    /// Run safe runtime conformance probes (`PX-CONF-001..006`) during `smoke --execute`.
     pub check_conformance: bool,
 }
 

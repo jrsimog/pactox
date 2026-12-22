@@ -12,8 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Multi-server MCP client configuration scanner (`pactox scan --mcp-config <file>`) supporting `.mcp.json`, Claude Desktop, Cursor (`mcpServers`), and VS Code (`servers`), with cross-server tool collision and shadowing detection (`PX-SEC-005`).
 - Built-in read-only MCP `stdio` server (`pactox mcp`) exposing `audit_snapshot`, `diff_contracts`, `check_compat`, and `explain_rule` with 16 MiB bounded framing and zero outbound network calls.
 - Official MCP Registry manifest (`server.json`) for `io.github.jrsimog/pactox` covering `npm`, `pypi`, and `oci` packages.
-- Safe runtime conformance and error-leakage probes (`PX-CONF-001`, `PX-CONF-002`, `PX-CONF-003`) via `pactox smoke --execute --conformance` and `smoke.check_conformance`, plus CI exit code `14`.
-- Zero-configuration offline showcase command (`pactox demo`) supporting `terminal`, `markdown`, `json`, and `sarif`.
+- Safe runtime conformance and error-leakage probes (`PX-CONF-001` through `PX-CONF-006`: unknown tool, invalid args, error leakage, `ping` liveness, `initialize` capabilities, and live `outputSchema` validation) via `pactox smoke --execute --conformance` and `smoke.check_conformance`, plus CI exit code `14`.
+- Declarative custom security rule engine (`--rules <file.toml>` / `security.rules_file`) emitting `PX-CUST-*` findings across configurable surfaces with `any_of`, `all_of`, and `none_of` matchers.
+- Deterministic snapshot autofix engine (`pactox fix --input <file> [--output <file> | --write] [--dry-run]`) repairing invisible Unicode, ANSI escapes, duplicate identifiers, dangling `required` keys, `additionalProperties` conflicts, and mutating `ToolAnnotations`.
+- Zero-dependency Language Server Protocol server (`pactox lsp`) over bounded `stdio` providing live diagnostics on `mcp.lock.json`, `.mcp.json` (including plaintext secret warnings), and `.pactox.toml`, plus `PX-*` hover cards and quick-fix code actions.
+- Self-contained, offline, XSS-safe interactive HTML dashboards (`--format html` and `--html-out <file>`) across `check`, `scan`, and `demo`.
+- Opt-in BYOK semantic AI audit (`--ai-audit`, `PX-AI-001`, `PX-AI-002`) supporting OpenAI, Anthropic, Google Gemini, and OpenAI-compatible local endpoints (such as Ollama), with credentials read solely from environment variables and redacted in debug/error output.
+- Zero-configuration offline showcase command (`pactox demo`) supporting `terminal`, `markdown`, `json`, `sarif`, and `html`.
 - Official shell installers (`docs/install.sh` and `docs/install.ps1`) with strict `SHA256SUMS` verification served via GitHub Pages.
 - Zero-dependency binary wrapper packages under `packaging/npm` and `packaging/pypi` with HTTPS GitHub host allowlisting and constant-time SHA-256 verification.
 - OpenSSF Scorecard workflow (`.github/workflows/scorecard.yml`) and badge in `README.md`.
@@ -21,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- Expanded `RULE_CATALOG` from 17 rules across 5 families to 22 deterministic rules across 6 families (`breaking`, `compatibility`, `tokens`, `security`, `annotations`, `conformance`).
+- Expanded `RULE_CATALOG` from 17 rules across 5 families to 27 built-in rules across 6 families (`breaking`, `compatibility`, `tokens`, `security`, `annotations`, `conformance`) plus unlimited user-defined `PX-CUST-*` custom rules.
 - Upgraded GitHub Actions workflows to SHA-pinned `actions/checkout@v7.0.1` and `docker/*` major versions (`setup-qemu-action@v4`, `setup-buildx-action@v4`, `login-action@v4`, `build-push-action@v7`).
 - Updated `README.md`, `docs/index.html`, `docs/app.js`, `docs/styles.css`, `SECURITY.md`, `AGENTS.md`, crate docs, and review guides to match `v0.3.0`.
 

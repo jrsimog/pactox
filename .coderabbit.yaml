@@ -29,7 +29,8 @@ reviews:
         - Keep bounded `stdio` and HTTP/SSE reading (16 MiB), pagination limits, concurrent `stderr` draining, and `kill_on_drop(true)`.
         - Keep HTTP redirects disabled (`Policy::none()`), same-origin validation on legacy SSE `endpoint` events, and `without_url()` on `reqwest` errors.
         - Ensure `redact_argv` masks secret flags, sensitive headers, and URL authority credentials without corrupting `@` in paths or queries.
-        - Preserve `readOnlyHint: true` as the strict default in `select_safe_smoke_tools` and never invoke mutating tools during conformance probes (`PX-CONF-001..003`).
+        - Preserve `readOnlyHint: true` as the strict default in `select_safe_smoke_tools` and never invoke mutating tools during conformance probes (`PX-CONF-001..006`).
+        - Keep opt-in BYOK `--ai-audit` strictly disabled by default, with API keys read only from environment variables, masked in `Debug`, and never placed in URLs.
         - No `unsafe`, no `.unwrap()` or `.expect()` in production paths, and zero narrative inline `//` comments.
     - path: "crates/pactox-cli/**"
       instructions: |
@@ -37,8 +38,8 @@ reviews:
         - Keep `.pactox.toml` parsing strict with `deny_unknown_fields` and UTF-8 BOM handling.
         - Preserve granular exit codes (`0`, `2`, `10`, `11`, `12`, `13`, `14`) and `ExitPolicy` severity thresholds.
         - Keep `baseline_mode` filtering on `(rule_id, target, message)` without mutating the lookup set.
-        - Keep `pactox mcp` strictly read-only over bounded `stdio` (16 MiB) with zero outbound network calls and clean JSON-RPC error codes.
-        - Keep `--sarif-out` and `--markdown-out` single-pass while preserving the exit code.
+        - Keep `pactox mcp` and `pactox lsp` strictly local over bounded `stdio` (16 MiB) with zero outbound network calls and clean JSON-RPC error codes.
+        - Keep `--sarif-out`, `--markdown-out`, and `--html-out` single-pass (XSS-escaped HTML) while preserving the exit code.
     - path: "action.yml"
       instructions: |
         Enforce composite Action security and cross-OS reliability:

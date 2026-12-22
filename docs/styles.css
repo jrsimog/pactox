@@ -1595,7 +1595,7 @@
     top: 50%;
     width: 0;
     height: 0;
-    transform: rotate(calc(var(--idx) * 1turn / var(--ring-n, 22)));
+    transform: rotate(calc(var(--idx) * 1turn / var(--ring-n, 27)));
     transition: opacity 0.2s var(--ease-out-smooth);
   }
 
@@ -1637,13 +1637,13 @@
     appearance: none;
     background: transparent;
     border: 0;
-    padding: 2px 5px;
+    padding: 1px 3px;
     border-radius: 4px;
     cursor: pointer;
     transform-origin: 0 0;
-    transform: translateY(-45.5cqi) rotate(calc(var(--idx) * -1turn / var(--ring-n, 22))) translate(-50%, -50%);
+    transform: translateY(-45.5cqi) rotate(calc(var(--idx) * -1turn / var(--ring-n, 27))) translate(-50%, -50%);
     font-family: var(--font-mono);
-    font-size: clamp(7.5px, 1.85cqi, 9.5px);
+    font-size: clamp(6.8px, 1.6cqi, 8.6px);
     font-weight: 700;
     line-height: 1.1;
     color: var(--muted-dark);

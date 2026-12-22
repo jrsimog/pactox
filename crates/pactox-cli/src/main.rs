@@ -249,7 +249,7 @@ enum Commands {
         /// Execute eligible tools live via `tools/call` instead of only listing them.
         #[arg(long)]
         execute: bool,
-        /// Run safe runtime conformance probes (`PX-CONF-001..003`) during `--execute`.
+        /// Run safe runtime conformance probes (`PX-CONF-001..006`) during `--execute`.
         #[arg(long)]
         conformance: bool,
         /// Per-request timeout in seconds for live smoke capture and execution.

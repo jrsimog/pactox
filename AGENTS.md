@@ -4,9 +4,9 @@ Pactox is a modular Rust 2024 workspace (MSRV 1.95) implementing an offline-firs
 
 ## Architecture Boundaries
 
-- `crates/pactox-core`: pure domain logic only. No `tokio`, no filesystem I/O, no network, no `clap`. Includes multi-server shadowing (`PX-SEC-005`), textual tool-poisoning (`PX-SEC-004`), and conformance evaluation (`PX-CONF-001..003`).
-- `crates/pactox-transport`: async edge boundary for `stdio`, Streamable HTTP/SSE, credential redaction, safe read-only smoke selection, and runtime conformance probes.
-- `crates/pactox-cli`: thin `clap` binary (`pactox`) with `scan`, `mcp`, `demo`, and granular CI exit codes (`0`, `2`, `10`, `11`, `12`, `13`, `14`).
+- `crates/pactox-core`: pure domain logic only. No `tokio`, no filesystem I/O, no network, no `clap`. Includes custom declarative rules (`PX-CUST-*`), deterministic autofix, XSS-safe HTML dashboards, multi-server shadowing (`PX-SEC-005`), textual tool-poisoning (`PX-SEC-004`), and conformance evaluation (`PX-CONF-001..006`).
+- `crates/pactox-transport`: async edge boundary for `stdio`, Streamable HTTP/SSE, credential redaction, safe read-only smoke selection, runtime conformance probes, and opt-in BYOK semantic AI auditing (`PX-AI-001..002`).
+- `crates/pactox-cli`: thin `clap` binary (`pactox`) with 12 subcommands (`init`, `snapshot`, `diff`, `compat`, `check`, `scan`, `smoke`, `fix`, `mcp`, `lsp`, `demo`, `explain`) and granular CI exit codes (`0`, `2`, `10`, `11`, `12`, `13`, `14`).
 
 ## Engineering Standards
 

@@ -8,7 +8,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action</title>
-  <meta name="description" content="Offline Rust 2024 auditor for MCP servers: 22 deterministic rules, live stdio and Streamable HTTP/SSE capture, multi-server mcp.json scanning, textual tool-poisoning detection, runtime conformance probes, built-in pactox mcp server, and SARIF 2.1.0 CI gates.">
+  <meta name="description" content="Offline Rust 2024 auditor for MCP servers: 27 built-in rules plus custom TOML rules, multi-server mcp.json scanning, deterministic autofix, IDE LSP, HTML dashboards, runtime conformance probes, opt-in BYOK AI audit, built-in pactox mcp server, and SARIF 2.1.0 CI gates.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="author" content="José Simó (jrsimog)">
   <meta name="theme-color" content="#0c161a">
@@ -16,19 +16,19 @@
   <meta property="og:site_name" content="pactox">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action">
-  <meta property="og:description" content="Single static Rust binary with 22 rules for MCP live stdio and HTTP/SSE capture, multi-server shadowing scans, tool-poisoning detection, runtime conformance probes, pactox mcp server, token budgets, and SARIF 2.1.0 CI gates.">
+  <meta property="og:description" content="Single static Rust binary with 27 rules for MCP stdio and HTTP/SSE capture, multi-server shadowing, autofix, IDE LSP, HTML dashboards, runtime conformance, opt-in BYOK AI audit, pactox mcp server, token budgets, and SARIF 2.1.0 CI gates.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://jrsimog.github.io/pactox/">
   <meta property="og:image" content="https://jrsimog.github.io/pactox/assets/og-card.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="PACTOX offline Rust MCP contract auditor with 22 deterministic rules, live stdio capture, and SARIF 2.1.0 CI gates">
+  <meta property="og:image:alt" content="PACTOX offline Rust MCP contract auditor with 27 built-in rules, live stdio capture, and SARIF 2.1.0 CI gates">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="pactox: Offline Rust MCP Contract Auditor &amp; GitHub Action">
-  <meta name="twitter:description" content="Offline Rust 2024 auditor for MCP servers: 22 rules, multi-server mcp.json scanning, tool-poisoning detection, runtime conformance probes, built-in pactox mcp server, and SARIF 2.1.0 CI gates.">
+  <meta name="twitter:description" content="Offline Rust 2024 auditor for MCP servers: 27 rules, custom TOML rules, autofix, IDE LSP, HTML dashboards, multi-server scanning, conformance probes, opt-in BYOK AI audit, and SARIF 2.1.0 CI gates.">
   <meta name="twitter:image" content="https://jrsimog.github.io/pactox/assets/og-card.png">
-  <meta name="twitter:image:alt" content="PACTOX offline Rust MCP contract auditor with 22 deterministic rules, live stdio capture, and SARIF 2.1.0 CI gates">
+  <meta name="twitter:image:alt" content="PACTOX offline Rust MCP contract auditor with 27 built-in rules, live stdio capture, and SARIF 2.1.0 CI gates">
   <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
   <link rel="preload" href="assets/fonts/beiruti-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -58,12 +58,13 @@
         "codeRepository": "https://github.com/jrsimog/pactox",
         "downloadUrl": "https://github.com/jrsimog/pactox/releases/tag/v0.3.0",
         "image": "https://jrsimog.github.io/pactox/assets/og-card.png",
-        "description": "Offline Rust 2024 auditor for Model Context Protocol (MCP) servers featuring 22 deterministic rules, live stdio and Streamable HTTP/SSE capture, multi-server mcp.json scanning, textual tool-poisoning detection, runtime conformance probes, built-in read-only pactox mcp server, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, sticky PR comments, and SARIF 2.1.0 CI gates.",
+        "description": "Offline Rust 2024 auditor for Model Context Protocol (MCP) servers featuring 27 built-in rules plus custom TOML rules, live stdio and Streamable HTTP/SSE capture, multi-server mcp.json scanning, deterministic autofix, IDE LSP, interactive HTML dashboards, runtime conformance probes, opt-in BYOK semantic AI audit, built-in read-only pactox mcp server, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, sticky PR comments, and SARIF 2.1.0 CI gates.",
         "featureList": [
-          "22 deterministic contract, compatibility, token, security, annotation, and conformance rules",
+          "27 built-in contract, compatibility, token, security, annotation, conformance, and opt-in BYOK AI rules plus unlimited custom TOML rules (--rules)",
           "Multi-server mcp.json scanning with cross-server tool shadowing detection (PX-SEC-005)",
-          "Deterministic textual prompt-injection and tool-poisoning detection (PX-SEC-004)",
-          "Safe live read-only smoke execution with runtime conformance and error-leakage probes (PX-CONF-001..003)",
+          "Deterministic textual prompt-injection and tool-poisoning detection (PX-SEC-004) plus opt-in BYOK semantic AI audit (PX-AI-001..002)",
+          "Safe live read-only smoke execution with 6 runtime conformance probes including ping, initialize capabilities, and live outputSchema validation (PX-CONF-001..006)",
+          "Deterministic snapshot autofix (pactox fix), zero-dependency IDE LSP server (pactox lsp), and self-contained offline HTML dashboards",
           "Built-in read-only pactox mcp stdio server and zero-config pactox demo command",
           "Live stdio and Streamable HTTP/SSE capture with legacy SSE fallback, 16 MiB framing cap, redirect blocking, and same-origin checks",
           "Canonical SHA-256 mcp.lock.json contract snapshots and breaking-change diffs",
@@ -113,7 +114,7 @@
             "name": "Can pactox audit multiple MCP servers or run as an MCP server itself?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Run pactox scan --mcp-config .mcp.json to audit all enabled servers declared in Claude Code, Claude Desktop, Cursor, or VS Code configs and detect cross-server tool shadowing (PX-SEC-005). Run pactox mcp to expose 4 read-only audit tools over stdio, and pass --conformance to smoke --execute to verify unknown-tool handling, invalid-argument rejection, and error-leakage hygiene (PX-CONF-001..003)."
+              "text": "Yes. Run pactox scan --mcp-config .mcp.json to audit all enabled servers declared in Claude Code, Claude Desktop, Cursor, or VS Code configs and detect cross-server tool shadowing (PX-SEC-005). Run pactox mcp to expose 4 read-only audit tools over stdio, pactox lsp for live editor diagnostics and quick-fixes, pactox fix for safe deterministic repairs, and smoke --execute --conformance for all 6 runtime conformance probes (PX-CONF-001..006)."
             }
           }
         ]
@@ -214,7 +215,7 @@
               </p>
 
               <div class="hero-facts">
-                <span>22 built-in contract, security &amp; conformance rules.</span>
+                <span>27 built-in rules + custom TOML rules + autofix + IDE LSP.</span>
                 <span class="hero-facts-muted">Serverless · MIT / Apache-2.0 · 0 server cost.</span>
               </div>
 
@@ -265,7 +266,7 @@
                   <p class="fox-banner-title">PACTOX</p>
                   <p class="fox-banner-sub">Deterministic offline contract gate compiled to one static binary across Linux, macOS, and Windows.</p>
                   <div class="fox-banner-stats">
-                    <span class="pill pill-shield">✓ 22 Rules</span>
+                    <span class="pill pill-shield">✓ 27 Rules</span>
                     <span class="pill">47 Tools · 26 ms</span>
                     <span class="pill">SARIF 2.1.0</span>
                   </div>
@@ -349,7 +350,7 @@
         <div class="radar-card">
           <div class="radar-track">
             <div class="radar-stage">
-              <div class="radar-ring" style="--ring-n: 22;" aria-label="22 built-in PACTOX rules arranged around the audit ring">
+              <div class="radar-ring" style="--ring-n: 27;" aria-label="27 built-in PACTOX rules arranged around the audit ring">
                 <svg class="radar-svg" viewBox="0 0 400 400" aria-hidden="true">
                   <circle cx="200" cy="200" r="148"></circle>
                   <circle cx="200" cy="200" r="102" opacity="0.35"></circle>
@@ -379,21 +380,26 @@
                   <li class="radar-node is-passed" style="--idx: 19;" data-rule-index="19" data-rule-id="PX-CONF-001" data-family="conformance" data-sev="▲ High" data-sev-class="sev-high" data-desc="Server accepted unknown tool call without returning an error"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CNF-1 (PX-CONF-001): Server accepted unknown tool call without error">CNF-1</button></li>
                   <li class="radar-node is-passed" style="--idx: 20;" data-rule-index="20" data-rule-id="PX-CONF-002" data-family="conformance" data-sev="● Medium" data-sev-class="sev-med" data-desc="Server accepted invalid required tool arguments without validation error"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CNF-2 (PX-CONF-002): Server accepted invalid required tool arguments">CNF-2</button></li>
                   <li class="radar-node is-passed" style="--idx: 21;" data-rule-index="21" data-rule-id="PX-CONF-003" data-family="conformance" data-sev="● Medium" data-sev-class="sev-med" data-desc="Server error response leaked stack trace or host filesystem path"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CNF-3 (PX-CONF-003): Error response leaked stack trace or host path">CNF-3</button></li>
+                  <li class="radar-node is-passed" style="--idx: 22;" data-rule-index="22" data-rule-id="PX-CONF-004" data-family="conformance" data-sev="● Medium" data-sev-class="sev-med" data-desc="Server failed or rejected MCP ping liveness probe"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CNF-4 (PX-CONF-004): Server failed MCP ping liveness probe">CNF-4</button></li>
+                  <li class="radar-node is-passed" style="--idx: 23;" data-rule-index="23" data-rule-id="PX-CONF-005" data-family="conformance" data-sev="● Medium" data-sev-class="sev-med" data-desc="Initialize handshake omitted protocolVersion, serverInfo.name, or capabilities.tools"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CNF-5 (PX-CONF-005): Initialize omitted required identity or capabilities">CNF-5</button></li>
+                  <li class="radar-node is-passed" style="--idx: 24;" data-rule-index="24" data-rule-id="PX-CONF-006" data-family="conformance" data-sev="▲ High" data-sev-class="sev-high" data-desc="Live tool structuredContent violated declared outputSchema"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="CNF-6 (PX-CONF-006): Live response violated declared outputSchema">CNF-6</button></li>
+                  <li class="radar-node is-passed" style="--idx: 25;" data-rule-index="25" data-rule-id="PX-AI-001" data-family="security" data-sev="▲ High" data-sev-class="sev-high" data-desc="Opt-in BYOK semantic analyzer flagged paraphrased prompt injection"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="AI-1 (PX-AI-001): Opt-in BYOK semantic analyzer flagged prompt injection">AI-1</button></li>
+                  <li class="radar-node is-passed" style="--idx: 26;" data-rule-index="26" data-rule-id="PX-AI-002" data-family="security" data-sev="● Medium" data-sev-class="sev-med" data-desc="Opt-in BYOK semantic analyzer flagged ambiguous semantic tool overlap"><span class="radar-dot" aria-hidden="true"></span><button type="button" class="radar-code" aria-label="AI-2 (PX-AI-002): Opt-in BYOK semantic analyzer flagged tool overlap">AI-2</button></li>
                 </ol>
                 <div class="radar-center">
-                  <p id="radar-center-kicker" class="radar-center-kicker">22 / 22 VERIFIED</p>
-                  <p id="radar-center-main" class="radar-center-main is-pass">ALL 22 GATES PASS</p>
+                  <p id="radar-center-kicker" class="radar-center-kicker">27 / 27 VERIFIED</p>
+                  <p id="radar-center-main" class="radar-center-main is-pass">ALL 27 GATES PASS</p>
                 </div>
               </div>
 
               <div id="radar-spotlight" class="radar-spotlight" aria-live="polite">
                 <div class="radar-spotlight-top">
-                  <code id="radar-rule-id" class="radar-rule-id">ALL 22 RULES</code>
+                  <code id="radar-rule-id" class="radar-rule-id">ALL 27 RULES</code>
                   <span id="radar-rule-family" class="sev-badge sev-cat">6 families</span>
                   <span id="radar-rule-sev" class="sev-badge sev-low">✓ Pass</span>
                 </div>
                 <p id="radar-rule-desc" class="radar-rule-desc">
-                  All 22 deterministic contract, compatibility, token, security, and conformance gates verified with 0 blocking findings.
+                  All 27 built-in contract, compatibility, token, security, conformance, and opt-in AI gates verified with 0 blocking findings.
                 </p>
                 <p id="radar-rule-cmd" class="radar-rule-cmd">$ pactox explain PX-BRK-001</p>
               </div>
@@ -402,27 +408,27 @@
 
           <div class="radar-copy" id="rules">
             <div class="radar-copy-head">
-              <span class="kicker kicker-accent">Deterministic Rule Catalog · 22 Checks</span>
-              <h2 id="radar-title" class="display-lg">22 checks on every PR. <span class="dim-line">Zero LLM guesswork.</span></h2>
-              <p class="radar-intro">Scroll or select any node on the clock to inspect every rule live. Inspect locally with <code>pactox explain &lt;RULE_ID&gt;</code>.</p>
+              <span class="kicker kicker-accent">Built-in Rule Catalog · 27 Checks + Custom TOML Rules</span>
+              <h2 id="radar-title" class="display-lg">27 checks on every PR. <span class="dim-line">Plus custom rules.</span></h2>
+              <p class="radar-intro">Scroll or select any node on the clock to inspect every rule live. Inspect locally with <code>pactox explain &lt;RULE_ID&gt;</code> or load custom policies via <code>--rules</code>.</p>
             </div>
 
             <div class="radar-filter-row">
               <div class="filter-bar" role="toolbar" aria-label="Filter rules by family">
-                <button type="button" class="filter-btn" data-rule-filter="all" aria-pressed="true">All (22)</button>
+                <button type="button" class="filter-btn" data-rule-filter="all" aria-pressed="true">All (27)</button>
                 <button type="button" class="filter-btn" data-rule-filter="breaking" aria-pressed="false">Breaking (4)</button>
                 <button type="button" class="filter-btn" data-rule-filter="compatibility" aria-pressed="false">Compat (5)</button>
                 <button type="button" class="filter-btn" data-rule-filter="tokens" aria-pressed="false">Tokens (3)</button>
-                <button type="button" class="filter-btn" data-rule-filter="security" aria-pressed="false">Security (5)</button>
+                <button type="button" class="filter-btn" data-rule-filter="security" aria-pressed="false">Security (7)</button>
                 <button type="button" class="filter-btn" data-rule-filter="annotations" aria-pressed="false">Hints (2)</button>
-                <button type="button" class="filter-btn" data-rule-filter="conformance" aria-pressed="false">Conformance (3)</button>
+                <button type="button" class="filter-btn" data-rule-filter="conformance" aria-pressed="false">Conformance (6)</button>
               </div>
-              <span id="rules-count" class="filter-status" role="status" aria-live="polite">Showing 22 of 22 rules</span>
+              <span id="rules-count" class="filter-status" role="status" aria-live="polite">Showing 27 of 27 rules</span>
             </div>
 
             <div class="radar-catalog-wrap" tabindex="0" role="region" aria-labelledby="radar-title">
               <table id="rules-table" class="radar-catalog-table">
-                <caption class="sr-only">All 22 deterministic rules across 6 families</caption>
+                <caption class="sr-only">All 27 built-in rules across 6 families</caption>
                 <thead>
                   <tr>
                     <th scope="col">Rule ID</th>
@@ -453,6 +459,11 @@
                   <tr data-rule-index="19" data-family="conformance"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CONF-001</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Server accepted unknown tool call without returning an error</td></tr>
                   <tr data-rule-index="20" data-family="conformance"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CONF-002</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects">Server accepted type-mismatched required arguments without validation error</td></tr>
                   <tr data-rule-index="21" data-family="conformance"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CONF-003</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects">Server error response leaked stack trace or host filesystem path</td></tr>
+                  <tr data-rule-index="22" data-family="conformance"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CONF-004</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects">Server failed or rejected MCP <code>ping</code> liveness probe</td></tr>
+                  <tr data-rule-index="23" data-family="conformance"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CONF-005</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects"><code>initialize</code> omitted protocol version, server name, or <code>capabilities.tools</code></td></tr>
+                  <tr data-rule-index="24" data-family="conformance"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-CONF-006</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Live tool <code>structuredContent</code> violated declared <code>outputSchema</code></td></tr>
+                  <tr data-rule-index="25" data-family="security"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-AI-001</code></button></th><td data-label="Severity"><span class="sev-badge sev-high">▲ High</span></td><td data-label="Detects">Opt-in BYOK semantic analyzer flagged paraphrased prompt injection</td></tr>
+                  <tr data-rule-index="26" data-family="security"><th scope="row" data-label="Rule ID"><button type="button" class="catalog-rule-btn"><code>PX-AI-002</code></button></th><td data-label="Severity"><span class="sev-badge sev-med">● Medium</span></td><td data-label="Detects">Opt-in BYOK semantic analyzer flagged ambiguous semantic overlap between tools</td></tr>
                 </tbody>
               </table>
             </div>
@@ -555,9 +566,9 @@
             <p>Audit every enabled server declared in Claude Code, Claude Desktop, Cursor, or VS Code configs for shadowing, and run safe runtime conformance probes without touching mutating tools.</p>
             <dl class="engine-readout">
               <div><dt><code>mcp.json</code> scan</dt><dd>Cross-server <code>PX-SEC-005</code></dd><dd class="ro-warn">Gated</dd></div>
-              <div><dt><code>PX-CONF-001..002</code></dt><dd>Unknown tool &amp; bad args</dd><dd class="ro-pass">Probed</dd></div>
-              <div><dt><code>PX-CONF-003</code></dt><dd>Stack trace / path leaks</dd><dd class="ro-pass">Scanned</dd></div>
-              <div><dt><code>pactox mcp</code></dt><dd>4 read-only stdio tools</dd><dd class="ro-info">Built-in</dd></div>
+              <div><dt><code>PX-CONF-001..006</code></dt><dd>Unknown, args, ping, caps, <code>outputSchema</code></dd><dd class="ro-pass">Probed</dd></div>
+              <div><dt><code>pactox fix</code> &amp; <code>lsp</code></dt><dd>Autofix + editor quick-fixes</dd><dd class="ro-pass">Built-in</dd></div>
+              <div><dt><code>pactox mcp</code></dt><dd>4 read-only stdio tools + HTML</dd><dd class="ro-info">Built-in</dd></div>
             </dl>
           </article>
 
@@ -610,15 +621,15 @@
             <div class="crate-list">
               <div class="crate-item">
                 <code>pactox-core</code>
-                <p>Pure domain logic with zero I/O, zero <code>tokio</code>, and zero <code>clap</code>: digest, diff, compat, tokens, security, multi, conformance, scorecard, SARIF.</p>
+                <p>Pure domain logic with zero I/O, zero <code>tokio</code>, and zero <code>clap</code>: digest, diff, compat, tokens, security, custom rules, autofix, HTML dashboard, multi, conformance, SARIF.</p>
               </div>
               <div class="crate-item">
                 <code>pactox-transport</code>
-                <p>Bounded live <code>stdio</code> and Streamable HTTP/SSE client with legacy SSE fallback, 16 MiB cap, redirect blocking, same-origin checks, credential redaction, and <code>smoke --execute --conformance</code>.</p>
+                <p>Bounded live <code>stdio</code> and Streamable HTTP/SSE client, redirect blocking, same-origin checks, redaction, <code>smoke --execute --conformance</code>, and opt-in BYOK <code>--ai-audit</code>.</p>
               </div>
               <div class="crate-item">
                 <code>pactox-cli</code>
-                <p>Thin <code>clap</code> wrapper providing <code>scan</code>, read-only <code>mcp</code> server, <code>demo</code>, strict <code>.pactox.toml</code> loading, baseline filtering, and CI exit codes <code>0..14</code>.</p>
+                <p>Thin <code>clap</code> wrapper with 12 subcommands (<code>scan</code>, <code>fix</code>, <code>mcp</code>, <code>lsp</code>, <code>demo</code>), strict <code>.pactox.toml</code> loading, and CI exit codes <code>0..14</code>.</p>
               </div>
             </div>
           </div>
@@ -1002,7 +1013,7 @@ check_conformance = false</code></pre>
           <div class="ref-two-col">
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby="cli-caption">
               <table class="data-table stack-table">
-                <caption id="cli-caption">10 Subcommands (--format terminal|markdown|json|sarif)</caption>
+                <caption id="cli-caption">12 Subcommands (--format terminal|markdown|json|sarif|html)</caption>
                 <thead>
                   <tr>
                     <th scope="col">Command</th>
@@ -1014,11 +1025,13 @@ check_conformance = false</code></pre>
                   <tr><th scope="row" data-label="Command"><code>pactox snapshot --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] | --input &lt;file&gt;</code></th><td data-label="Purpose">Canonicalize snapshot JSON and print SHA-256 digest</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox diff [--base &lt;file&gt;] --head-stdio &lt;cmd&gt; | --head-http &lt;url&gt;</code></th><td data-label="Purpose">Diff two contracts and infer SemVer bump</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox compat --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] | --input &lt;file&gt;</code></th><td data-label="Purpose">Validate schemas against configured provider profiles</td></tr>
-                  <tr><th scope="row" data-label="Command"><code>pactox check --stdio &lt;cmd&gt; | --http &lt;url&gt; [-H] [--baseline] [--sarif-out]</code></th><td data-label="Purpose">Full audit, scorecard, Step Summary, and SARIF</td></tr>
-                  <tr><th scope="row" data-label="Command"><code>pactox scan --mcp-config &lt;file&gt; [--providers] [--sarif-out]</code></th><td data-label="Purpose">Audit all servers in <code>.mcp.json</code>, Cursor, Claude Desktop, or VS Code and detect shadowing</td></tr>
-                  <tr><th scope="row" data-label="Command"><code>pactox smoke --stdio &lt;cmd&gt; | --http &lt;url&gt; [--execute] [--conformance]</code></th><td data-label="Purpose">List or run read-only tools live with optional <code>PX-CONF-001..003</code> conformance probes</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox check --stdio &lt;cmd&gt; | --http &lt;url&gt; [--rules] [--html-out] [--ai-audit]</code></th><td data-label="Purpose">Full audit, custom rules, opt-in BYOK AI, HTML dashboard, and SARIF</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox scan --mcp-config &lt;file&gt; [--rules] [--html-out] [--sarif-out]</code></th><td data-label="Purpose">Audit all servers in <code>.mcp.json</code>, Cursor, Claude Desktop, or VS Code and detect shadowing</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox smoke --stdio &lt;cmd&gt; | --http &lt;url&gt; [--execute] [--conformance]</code></th><td data-label="Purpose">List or run read-only tools live with 6 conformance probes (<code>PX-CONF-001..006</code>)</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox fix --input &lt;file&gt; [--output | --write] [--dry-run]</code></th><td data-label="Purpose">Apply safe deterministic autofixes to a contract snapshot JSON</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox mcp</code></th><td data-label="Purpose">Run read-only MCP <code>stdio</code> server exposing 4 audit tools</td></tr>
-                  <tr><th scope="row" data-label="Command"><code>pactox demo [--format terminal|markdown|json|sarif]</code></th><td data-label="Purpose">Run instant offline demonstration scorecard in under one second</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox lsp</code></th><td data-label="Purpose">Run zero-dependency LSP <code>stdio</code> server for IDE diagnostics, hover, and quick-fixes</td></tr>
+                  <tr><th scope="row" data-label="Command"><code>pactox demo [--format terminal|markdown|json|sarif|html]</code></th><td data-label="Purpose">Run instant offline demonstration scorecard in under one second</td></tr>
                   <tr><th scope="row" data-label="Command"><code>pactox explain &lt;RULE_ID&gt;</code></th><td data-label="Purpose">Print rationale and remediation for any rule</td></tr>
                 </tbody>
               </table>
@@ -1099,7 +1112,7 @@ check_conformance = false</code></pre>
           </details>
           <details class="faq-item" name="faq">
             <summary>Can pactox audit multiple MCP servers or run as an MCP server itself?</summary>
-            <p>Yes. Run <code>pactox scan --mcp-config .mcp.json</code> to audit all enabled servers declared in Claude Code, Claude Desktop, Cursor, or VS Code configs and detect cross-server tool shadowing (<code>PX-SEC-005</code>). Run <code>pactox mcp</code> to expose 4 read-only audit tools over <code>stdio</code>, and pass <code>--conformance</code> to <code>smoke --execute</code> to verify unknown-tool handling, invalid-argument rejection, and error-leakage hygiene (<code>PX-CONF-001..003</code>).</p>
+            <p>Yes. Run <code>pactox scan --mcp-config .mcp.json</code> to audit all enabled servers declared in Claude Code, Claude Desktop, Cursor, or VS Code configs and detect cross-server tool shadowing (<code>PX-SEC-005</code>). Run <code>pactox mcp</code> to expose 4 read-only audit tools over <code>stdio</code>, <code>pactox lsp</code> for editor diagnostics and quick-fixes, <code>pactox fix</code> for deterministic repairs, and <code>smoke --execute --conformance</code> for all 6 conformance probes (<code>PX-CONF-001..006</code>).</p>
           </details>
         </div>
       </div>
@@ -1123,7 +1136,7 @@ check_conformance = false</code></pre>
         <div class="footer-col">
           <h2>Documentation</h2>
           <ul>
-            <li><a href="#radar">22-Rule Radar</a></li>
+            <li><a href="#radar">27-Rule Radar</a></li>
             <li><a href="#engines">6 Audit Engines</a></li>
             <li><a href="#benchmarks">Criterion Benchmarks</a></li>
             <li><a href="#reference">CLI &amp; Exit Codes</a></li>
