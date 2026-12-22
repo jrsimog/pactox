@@ -6,9 +6,11 @@
 //! surface security scanning, scoring, and SARIF/Markdown/terminal rendering.
 
 pub mod compat;
+pub mod conformance;
 pub mod diff;
 pub mod error;
 pub mod model;
+pub mod multi;
 pub mod report;
 pub mod rules;
 pub mod score;
@@ -16,6 +18,9 @@ pub mod security;
 pub mod tokens;
 
 pub use compat::{Provider, check_compatibility};
+pub use conformance::{
+    ConformanceObservation, ProbeOutcome, detect_error_leak, evaluate_conformance,
+};
 pub use diff::{
     ChangeKind, ContractChange, DiffOptions, DiffReport, SemVerBump, diff_snapshots,
     diff_snapshots_with_options,
@@ -25,8 +30,14 @@ pub use model::{
     ContractSnapshot, PromptContract, ResourceContract, ServerIdentity, ToolAnnotations,
     ToolContract,
 };
+pub use multi::{
+    MultiServerReport, NamedSnapshot, ServerAuditSummary, audit_multi_server, render_multi_json,
+    render_multi_markdown, render_multi_terminal, scan_cross_server_collisions,
+};
 pub use report::{render_diff_json, render_json, render_markdown, render_sarif, render_terminal};
 pub use rules::{Finding, RULE_CATALOG, RuleCategory, RuleId, RuleSpec, Severity, find_rule};
 pub use score::{Grade, Scorecard, compute_scorecard};
-pub use security::{SecurityOptions, scan_security, scan_security_with_options};
+pub use security::{
+    SecurityOptions, detect_prompt_injection, scan_security, scan_security_with_options,
+};
 pub use tokens::{TokenBudget, TokenReport, ToolTokenCount, estimate_tokens, evaluate_budget};

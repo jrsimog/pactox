@@ -2,7 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use pactox_core::{ContractSnapshot, ToolContract};
+use pactox_core::{
+    ConformanceObservation, ContractSnapshot, Finding, ProbeOutcome, ToolContract,
+    evaluate_conformance,
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -37,6 +40,26 @@ pub struct SmokeToolResult {
     pub message: Option<String>,
 }
 
+const UNKNOWN_PROBE_TOOL: &str = "__pactox_nonexistent_tool__";
+
+/// Execution toggles controlling read-only filtering and conformance probes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SmokeOptions {
+    /// Restrict smoke execution to tools explicitly annotated `readOnlyHint: true`.
+    pub read_only_only: bool,
+    /// Run safe runtime conformance probes (`PX-CONF-001..003`).
+    pub check_conformance: bool,
+}
+
+impl Default for SmokeOptions {
+    fn default() -> Self {
+        Self {
+            read_only_only: true,
+            check_conformance: false,
+        }
+    }
+}
+
 /// Summary report emitted by a live MCP smoke test run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SmokeReport {
@@ -52,6 +75,9 @@ pub struct SmokeReport {
     pub failed: usize,
     /// Per-tool smoke results.
     pub results: Vec<SmokeToolResult>,
+    /// Runtime conformance and error-leakage findings when `check_conformance` is enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conformance_findings: Vec<Finding>,
 }
 
 /// Selects only tools explicitly annotated with `readOnlyHint: true` for safe smoke testing.
@@ -121,10 +147,28 @@ pub fn run_stdio_smoke(
     config: &StdioConfig,
     read_only_only: bool,
 ) -> Result<SmokeReport, TransportError> {
+    run_stdio_smoke_with_options(
+        config,
+        SmokeOptions {
+            read_only_only,
+            check_conformance: false,
+        },
+    )
+}
+
+/// Executes live smoke calls and optional conformance probes over `stdio`.
+///
+/// # Errors
+///
+/// Returns [`TransportError`] if spawning, handshake, or discovery fails.
+pub fn run_stdio_smoke_with_options(
+    config: &StdioConfig,
+    options: SmokeOptions,
+) -> Result<SmokeReport, TransportError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(run_stdio_smoke_async(config, read_only_only))
+    runtime.block_on(run_stdio_smoke_with_options_async(config, options))
 }
 
 /// Executes live read-only smoke calls over `stdio` asynchronously.
@@ -136,6 +180,25 @@ pub async fn run_stdio_smoke_async(
     config: &StdioConfig,
     read_only_only: bool,
 ) -> Result<SmokeReport, TransportError> {
+    run_stdio_smoke_with_options_async(
+        config,
+        SmokeOptions {
+            read_only_only,
+            check_conformance: false,
+        },
+    )
+    .await
+}
+
+/// Executes live smoke calls and optional conformance probes over `stdio` asynchronously.
+///
+/// # Errors
+///
+/// Returns [`TransportError`] if spawning, handshake, or discovery fails.
+pub async fn run_stdio_smoke_with_options_async(
+    config: &StdioConfig,
+    options: SmokeOptions,
+) -> Result<SmokeReport, TransportError> {
     let mut session = StdioSession::spawn(config)?;
     let result = async {
         let outcome = session.discover_contract(config.timeout).await?;
@@ -143,7 +206,7 @@ pub async fn run_stdio_smoke_async(
             session: &mut session,
             timeout: config.timeout,
         };
-        Ok(execute_smoke_calls(&mut caller, &outcome.snapshot, read_only_only).await)
+        Ok(execute_smoke_calls(&mut caller, &outcome.snapshot, options).await)
     }
     .await;
 
@@ -163,10 +226,28 @@ pub fn run_http_smoke(
     config: &HttpConfig,
     read_only_only: bool,
 ) -> Result<SmokeReport, TransportError> {
+    run_http_smoke_with_options(
+        config,
+        SmokeOptions {
+            read_only_only,
+            check_conformance: false,
+        },
+    )
+}
+
+/// Executes live smoke calls and optional conformance probes over Streamable HTTP/SSE.
+///
+/// # Errors
+///
+/// Returns [`TransportError`] if configuration, handshake, or discovery fails.
+pub fn run_http_smoke_with_options(
+    config: &HttpConfig,
+    options: SmokeOptions,
+) -> Result<SmokeReport, TransportError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(run_http_smoke_async(config, read_only_only))
+    runtime.block_on(run_http_smoke_with_options_async(config, options))
 }
 
 /// Executes live read-only smoke calls over Streamable HTTP/SSE asynchronously.
@@ -178,10 +259,29 @@ pub async fn run_http_smoke_async(
     config: &HttpConfig,
     read_only_only: bool,
 ) -> Result<SmokeReport, TransportError> {
+    run_http_smoke_with_options_async(
+        config,
+        SmokeOptions {
+            read_only_only,
+            check_conformance: false,
+        },
+    )
+    .await
+}
+
+/// Executes live smoke calls and optional conformance probes over Streamable HTTP/SSE asynchronously.
+///
+/// # Errors
+///
+/// Returns [`TransportError`] if configuration, handshake, or discovery fails.
+pub async fn run_http_smoke_with_options_async(
+    config: &HttpConfig,
+    options: SmokeOptions,
+) -> Result<SmokeReport, TransportError> {
     let mut session = HttpMcpSession::connect(config)?;
     let result = async {
         let outcome = session.discover_contract().await?;
-        Ok(execute_smoke_calls(&mut session, &outcome.snapshot, read_only_only).await)
+        Ok(execute_smoke_calls(&mut session, &outcome.snapshot, options).await)
     }
     .await;
 
@@ -225,9 +325,9 @@ impl SmokeCaller for HttpMcpSession {
 async fn execute_smoke_calls<C: SmokeCaller>(
     caller: &mut C,
     snapshot: &ContractSnapshot,
-    read_only_only: bool,
+    options: SmokeOptions,
 ) -> SmokeReport {
-    let targets = select_target_tools(snapshot, read_only_only);
+    let targets = select_target_tools(snapshot, options.read_only_only);
     let mut results = Vec::with_capacity(targets.len());
 
     for tool in targets {
@@ -252,7 +352,140 @@ async fn execute_smoke_calls<C: SmokeCaller>(
         results.push(classify_tool_call(&tool.name, elapsed_ms, call_res));
     }
 
-    build_smoke_report(snapshot.server.name.clone(), results)
+    let conformance_findings = if options.check_conformance {
+        run_conformance_probes(caller, snapshot, &results).await
+    } else {
+        Vec::new()
+    };
+
+    build_smoke_report(snapshot.server.name.clone(), results, conformance_findings)
+}
+
+async fn run_conformance_probes<C: SmokeCaller>(
+    caller: &mut C,
+    snapshot: &ContractSnapshot,
+    smoke_results: &[SmokeToolResult],
+) -> Vec<Finding> {
+    let mut error_messages = Vec::new();
+    for item in smoke_results {
+        if item.status == SmokeStatus::Failed
+            && let Some(msg) = &item.message
+        {
+            error_messages.push((format!("tool:{}", item.tool), msg.clone()));
+        }
+    }
+
+    let empty_args = Value::Object(Map::new());
+    let unknown_outcome =
+        classify_probe_outcome(caller.call_tool(UNKNOWN_PROBE_TOOL, &empty_args).await);
+    record_probe_error("server:unknown_tool", &unknown_outcome, &mut error_messages);
+
+    let invalid_args = match find_invalid_args_probe(snapshot) {
+        Some((tool_name, bad_args)) => {
+            let outcome = classify_probe_outcome(caller.call_tool(&tool_name, &bad_args).await);
+            record_probe_error(&format!("tool:{tool_name}"), &outcome, &mut error_messages);
+            Some((tool_name, outcome))
+        }
+        None => None,
+    };
+
+    evaluate_conformance(&ConformanceObservation {
+        unknown_tool: Some(unknown_outcome),
+        invalid_args,
+        error_messages,
+    })
+}
+
+fn classify_probe_outcome(result: Result<Option<Value>, TransportError>) -> ProbeOutcome {
+    match result {
+        Ok(None) => ProbeOutcome::RejectedJsonRpc {
+            code: -32601,
+            message: "method not found".to_string(),
+        },
+        Ok(Some(payload)) => {
+            if payload.get("isError").and_then(Value::as_bool) == Some(true) {
+                ProbeOutcome::RejectedToolError {
+                    message: extract_error_message(&payload),
+                }
+            } else {
+                ProbeOutcome::Accepted {
+                    preview: "unexpected non-error tool result".to_string(),
+                }
+            }
+        }
+        Err(TransportError::RpcError { code, message, .. }) => {
+            ProbeOutcome::RejectedJsonRpc { code, message }
+        }
+        Err(err) => ProbeOutcome::TransportFailure {
+            message: err.to_string(),
+        },
+    }
+}
+
+fn record_probe_error(
+    target: &str,
+    outcome: &ProbeOutcome,
+    error_messages: &mut Vec<(String, String)>,
+) {
+    match outcome {
+        ProbeOutcome::RejectedJsonRpc { message, .. }
+        | ProbeOutcome::RejectedToolError { message }
+        | ProbeOutcome::TransportFailure { message } => {
+            error_messages.push((target.to_string(), message.clone()));
+        }
+        ProbeOutcome::Accepted { .. } => {}
+    }
+}
+
+fn find_invalid_args_probe(snapshot: &ContractSnapshot) -> Option<(String, Value)> {
+    for tool in select_safe_smoke_tools(snapshot) {
+        let Some(required) = tool.input_schema.get("required").and_then(Value::as_array) else {
+            continue;
+        };
+        let Some(properties) = tool
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+
+        for req_val in required {
+            let Some(req_key) = req_val.as_str() else {
+                continue;
+            };
+            let Some(prop_schema) = properties.get(req_key) else {
+                continue;
+            };
+            let Some(bad_value) = mismatched_value_for_schema(prop_schema) else {
+                continue;
+            };
+            let mut args = Map::new();
+            for other_val in required {
+                if let Some(other_key) = other_val.as_str()
+                    && other_key != req_key
+                    && let Some(default_val) = properties
+                        .get(other_key)
+                        .and_then(|s| s.get("const").or_else(|| s.get("default")))
+                        .cloned()
+                {
+                    args.insert(other_key.to_string(), default_val);
+                }
+            }
+            args.insert(req_key.to_string(), bad_value);
+            return Some((tool.name.clone(), Value::Object(args)));
+        }
+    }
+    None
+}
+
+fn mismatched_value_for_schema(schema: &Value) -> Option<Value> {
+    let ty = schema.get("type").and_then(Value::as_str)?;
+    match ty {
+        "string" => Some(Value::from(12345)),
+        "integer" | "number" | "boolean" | "array" => Some(Value::from("invalid_type_probe")),
+        _ => None,
+    }
 }
 
 fn select_target_tools(snapshot: &ContractSnapshot, read_only_only: bool) -> Vec<&ToolContract> {
@@ -314,7 +547,11 @@ fn extract_error_message(payload: &Value) -> String {
         .to_string()
 }
 
-fn build_smoke_report(server_name: String, results: Vec<SmokeToolResult>) -> SmokeReport {
+fn build_smoke_report(
+    server_name: String,
+    results: Vec<SmokeToolResult>,
+    conformance_findings: Vec<Finding>,
+) -> SmokeReport {
     let passed = results
         .iter()
         .filter(|r| r.status == SmokeStatus::Passed)
@@ -334,6 +571,7 @@ fn build_smoke_report(server_name: String, results: Vec<SmokeToolResult>) -> Smo
         skipped,
         failed,
         results,
+        conformance_findings,
     }
 }
 
@@ -610,6 +848,146 @@ done
             err.message
                 .as_deref()
                 .is_some_and(|m| m.contains("bad frame"))
+        );
+    }
+
+    struct MockConformanceCaller {
+        accept_unknown: bool,
+        accept_invalid: bool,
+        leak_error: bool,
+    }
+
+    impl SmokeCaller for MockConformanceCaller {
+        async fn call_tool(
+            &mut self,
+            name: &str,
+            arguments: &Value,
+        ) -> Result<Option<Value>, TransportError> {
+            if name == UNKNOWN_PROBE_TOOL {
+                if self.accept_unknown {
+                    return Ok(Some(json!({"content": [{"type": "text", "text": "ok"}]})));
+                }
+                return Err(TransportError::RpcError {
+                    method: "tools/call",
+                    code: -32601,
+                    message: "unknown tool".to_string(),
+                });
+            }
+            if name == "lookup" && arguments.get("id").is_some_and(Value::is_number) {
+                if self.accept_invalid {
+                    return Ok(Some(json!({"content": [{"type": "text", "text": "ok"}]})));
+                }
+                let message = if self.leak_error {
+                    "panicked at /home/dev/secret/main.rs:9".to_string()
+                } else {
+                    "id must be a string".to_string()
+                };
+                return Err(TransportError::RpcError {
+                    method: "tools/call",
+                    code: -32602,
+                    message,
+                });
+            }
+            Ok(Some(json!({"content": [{"type": "text", "text": "ok"}]})))
+        }
+    }
+
+    fn conformance_snapshot() -> ContractSnapshot {
+        ContractSnapshot {
+            schema_version: "1".to_string(),
+            server: ServerIdentity {
+                name: "conf-srv".to_string(),
+                version: "1.0.0".to_string(),
+                protocol_version: "2026-07-28".to_string(),
+            },
+            tools: vec![ToolContract {
+                name: "lookup".to_string(),
+                description: "Lookup item".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {"id": {"type": "string", "default": "abc"}},
+                    "required": ["id"]
+                }),
+                output_schema: None,
+                annotations: Some(ToolAnnotations {
+                    read_only_hint: Some(true),
+                    ..ToolAnnotations::default()
+                }),
+            }],
+            resources: vec![],
+            prompts: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn conformance_probes_pass_for_compliant_server() {
+        let mut caller = MockConformanceCaller {
+            accept_unknown: false,
+            accept_invalid: false,
+            leak_error: false,
+        };
+        let report = execute_smoke_calls(
+            &mut caller,
+            &conformance_snapshot(),
+            SmokeOptions {
+                read_only_only: true,
+                check_conformance: true,
+            },
+        )
+        .await;
+        assert_eq!(report.passed, 1);
+        assert_eq!(report.failed, 0);
+        assert!(report.conformance_findings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn conformance_probes_detect_accepts_and_error_leakage() {
+        let mut bad_accept = MockConformanceCaller {
+            accept_unknown: true,
+            accept_invalid: true,
+            leak_error: false,
+        };
+        let report = execute_smoke_calls(
+            &mut bad_accept,
+            &conformance_snapshot(),
+            SmokeOptions {
+                read_only_only: true,
+                check_conformance: true,
+            },
+        )
+        .await;
+        assert!(
+            report
+                .conformance_findings
+                .iter()
+                .any(|f| f.rule_id.0 == "PX-CONF-001")
+        );
+        assert!(
+            report
+                .conformance_findings
+                .iter()
+                .any(|f| f.rule_id.0 == "PX-CONF-002")
+        );
+
+        let mut leaking = MockConformanceCaller {
+            accept_unknown: false,
+            accept_invalid: false,
+            leak_error: true,
+        };
+        let leak_report = execute_smoke_calls(
+            &mut leaking,
+            &conformance_snapshot(),
+            SmokeOptions {
+                read_only_only: true,
+                check_conformance: true,
+            },
+        )
+        .await;
+        assert!(
+            leak_report
+                .conformance_findings
+                .iter()
+                .any(|f| f.rule_id.0 == "PX-CONF-003")
         );
     }
 }

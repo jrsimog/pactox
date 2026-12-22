@@ -190,7 +190,7 @@ pub fn render_diff_json(
     Ok(serde_json::to_string_pretty(&payload)?)
 }
 
-fn sanitize_md_code(input: &str) -> String {
+pub(crate) fn sanitize_md_code(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         match ch {
@@ -205,7 +205,7 @@ fn sanitize_md_code(input: &str) -> String {
     out
 }
 
-fn sanitize_md_text(input: &str) -> String {
+pub(crate) fn sanitize_md_text(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
     for ch in input.chars() {
         match ch {

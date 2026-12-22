@@ -16,8 +16,10 @@ pub use http::{
     validate_http_url,
 };
 pub use smoke::{
-    SmokeReport, SmokeStatus, SmokeToolResult, build_safe_smoke_arguments, run_http_smoke,
-    run_http_smoke_async, run_stdio_smoke, run_stdio_smoke_async, select_safe_smoke_tools,
+    SmokeOptions, SmokeReport, SmokeStatus, SmokeToolResult, build_safe_smoke_arguments,
+    run_http_smoke, run_http_smoke_async, run_http_smoke_with_options,
+    run_http_smoke_with_options_async, run_stdio_smoke, run_stdio_smoke_async,
+    run_stdio_smoke_with_options, run_stdio_smoke_with_options_async, select_safe_smoke_tools,
 };
 pub use stdio::{
     CaptureOutcome, CaptureTiming, StdioConfig, capture_stdio_snapshot,

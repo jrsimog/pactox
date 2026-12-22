@@ -22,6 +22,8 @@ pub enum RuleCategory {
     Security,
     /// Hygiene and consistency of MCP `ToolAnnotations`.
     Annotations,
+    /// Runtime protocol conformance and error-leakage checks.
+    Conformance,
 }
 
 impl fmt::Display for RuleCategory {
@@ -32,6 +34,7 @@ impl fmt::Display for RuleCategory {
             Self::Tokens => "tokens",
             Self::Security => "security",
             Self::Annotations => "annotations",
+            Self::Conformance => "conformance",
         };
         f.write_str(label)
     }
@@ -304,6 +307,46 @@ pub const RULE_CATALOG: &[RuleSpec] = &[
         rationale: "Explicit annotations allow clients and safe smoke tests to separate read-only queries from side-effecting calls.",
         remediation: "Declare readOnlyHint and destructiveHint on every tool with side effects.",
     },
+    RuleSpec {
+        id: "PX-SEC-004",
+        category: RuleCategory::Security,
+        severity: Severity::High,
+        title: "Textual prompt injection or tool poisoning directive detected",
+        rationale: "Embedded imperative tags, instruction overrides, concealment phrases, sensitive credential file targets, or covert exfiltration directives can hijack model behavior.",
+        remediation: "Remove hidden instructions, override phrases, and unrelated credential file references from tool, resource, prompt, and schema text.",
+    },
+    RuleSpec {
+        id: "PX-SEC-005",
+        category: RuleCategory::Security,
+        severity: Severity::High,
+        title: "Cross-server tool name collision or shadowing detected",
+        rationale: "When multiple configured MCP servers expose the same tool name, clients may route calls to an unintended server or allow a lower-trust tool to shadow a trusted one.",
+        remediation: "Namespace or rename colliding tools so each tool name is unique across all servers in your MCP client configuration.",
+    },
+    RuleSpec {
+        id: "PX-CONF-001",
+        category: RuleCategory::Conformance,
+        severity: Severity::High,
+        title: "Server accepted unknown tool call without returning an error",
+        rationale: "MCP servers must reject calls to unregistered tool names with a JSON-RPC error or MCP isError result so clients do not treat silent fallbacks as valid execution.",
+        remediation: "Return JSON-RPC -32601/-32602 or an isError: true tool result when tools/call receives an unknown tool name.",
+    },
+    RuleSpec {
+        id: "PX-CONF-002",
+        category: RuleCategory::Conformance,
+        severity: Severity::Medium,
+        title: "Server accepted invalid tool arguments without validation error",
+        rationale: "Accepting type-mismatched values for required parameters can hide data corruption, bypass safety checks, or cause unpredictable runtime failures.",
+        remediation: "Validate tools/call arguments against inputSchema and reject invalid types with JSON-RPC -32602 or isError: true.",
+    },
+    RuleSpec {
+        id: "PX-CONF-003",
+        category: RuleCategory::Conformance,
+        severity: Severity::Medium,
+        title: "Server error response leaked stack trace or host filesystem path",
+        rationale: "Exposing internal stack traces, backtraces, or local filesystem paths inside error responses assists reconnaissance and leaks environment details to LLM context windows.",
+        remediation: "Return concise, sanitized error messages to MCP callers and write full diagnostics only to server-side logs.",
+    },
 ];
 
 /// Looks up a rule specification by exact ID.
@@ -322,7 +365,12 @@ mod tests {
         assert!(find_rule("PX-CMP-001").is_some());
         assert!(find_rule("PX-TOK-001").is_some());
         assert!(find_rule("PX-SEC-001").is_some());
+        assert!(find_rule("PX-SEC-004").is_some());
+        assert!(find_rule("PX-SEC-005").is_some());
         assert!(find_rule("PX-ANN-001").is_some());
+        assert!(find_rule("PX-CONF-001").is_some());
+        assert!(find_rule("PX-CONF-002").is_some());
+        assert!(find_rule("PX-CONF-003").is_some());
         assert!(find_rule("PX-DOES-NOT-EXIST").is_none());
     }
 }

@@ -467,6 +467,7 @@ fn run(cli: Cli) -> Result<i32> {
                 unicode_scan: cfg.security.unicode_scan,
                 ansi_scan: cfg.security.ansi_scan,
                 annotation_audit: cfg.security.annotation_audit,
+                prompt_injection_scan: true,
             };
             let diff_opts = DiffOptions {
                 detect_description_drift: cfg.diff.detect_description_drift,
