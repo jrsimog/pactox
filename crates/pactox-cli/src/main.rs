@@ -628,13 +628,20 @@ fn run(cli: Cli) -> Result<i32> {
                     ai_base_url.as_deref(),
                     timeout_secs,
                 )?;
-                let ai_target = if use_baseline_mode && let Some(base_snap) = &base {
-                    filter_changed_tools_for_ai(&head, base_snap)
-                } else {
-                    head.clone()
-                };
-                if !ai_target.tools.is_empty() {
-                    findings.extend(run_ai_audit(&ai_target, &ai_cfg)?);
+                if use_baseline_mode && let Some(base_snap) = &base {
+                    let changed = changed_tool_names(&head, base_snap);
+                    if !changed.is_empty() && !head.tools.is_empty() {
+                        let ai_findings = run_ai_audit(&head, &ai_cfg)?;
+                        findings.extend(ai_findings.into_iter().filter(|f| {
+                            f.target == "server:ai"
+                                || f.target
+                                    .strip_prefix("tool:")
+                                    .is_some_and(|name| changed.contains(name))
+                                || changed.iter().any(|name| f.message.contains(name.as_str()))
+                        }));
+                    }
+                } else if !head.tools.is_empty() {
+                    findings.extend(run_ai_audit(&head, &ai_cfg)?);
                 }
             }
 
@@ -1012,28 +1019,23 @@ fn handle_init(config: &Path, github_workflow: bool, workflow_path: &Path) -> Re
     Ok(exit_codes::EXIT_OK)
 }
 
-fn filter_changed_tools_for_ai(
+fn changed_tool_names(
     head: &pactox_core::ContractSnapshot,
     base: &pactox_core::ContractSnapshot,
-) -> pactox_core::ContractSnapshot {
+) -> BTreeSet<String> {
     let base_by_name: std::collections::BTreeMap<&str, &pactox_core::ToolContract> =
         base.tools.iter().map(|t| (t.name.as_str(), t)).collect();
-    let changed_tools = head
-        .tools
+    head.tools
         .iter()
         .filter(|tool| base_by_name.get(tool.name.as_str()) != Some(tool))
-        .cloned()
-        .collect();
-    pactox_core::ContractSnapshot {
-        schema_version: head.schema_version.clone(),
-        server: head.server.clone(),
-        tools: changed_tools,
-        resources: Vec::new(),
-        prompts: Vec::new(),
-    }
+        .map(|tool| tool.name.clone())
+        .collect()
 }
 
 fn write_report_file_atomic(path: &Path, content: &str) -> Result<()> {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -1044,11 +1046,46 @@ fn write_report_file_atomic(path: &Path, content: &str) -> Result<()> {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("pactox.out");
-    let tmp_path = path.with_file_name(format!(".{file_name}.pactox.tmp.{}", std::process::id()));
-    if let Err(err) = fs::write(&tmp_path, content) {
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+
+    let mut chosen_tmp = None;
+    let mut created_file = None;
+    for attempt in 0u32..16 {
+        let candidate =
+            path.with_file_name(format!(".{file_name}.pactox.tmp.{pid}.{nanos}.{attempt}"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                chosen_tmp = Some(candidate);
+                created_file = Some(file);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("failed to create temp file {}", candidate.display())
+                });
+            }
+        }
+    }
+    let (Some(tmp_path), Some(mut file)) = (chosen_tmp, created_file) else {
+        bail!("failed to allocate unique temp file for {}", path.display());
+    };
+    if let Err(err) = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.flush())
+    {
+        drop(file);
         let _ = fs::remove_file(&tmp_path);
         return Err(err).with_context(|| format!("failed to write {}", tmp_path.display()));
     }
+    drop(file);
     if let Err(err) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(err).with_context(|| format!("failed to replace {}", path.display()));

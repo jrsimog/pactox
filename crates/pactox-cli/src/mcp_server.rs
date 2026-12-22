@@ -42,7 +42,13 @@ fn read_bounded_line_bytes<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::
     let mut out = Vec::new();
     let mut too_large = false;
     loop {
-        let buf = reader.fill_buf()?;
+        let buf = loop {
+            match reader.fill_buf() {
+                Ok(b) => break b,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        };
         if buf.is_empty() {
             if too_large {
                 return Ok(LineRead::TooLarge);
@@ -124,6 +130,10 @@ fn write_json_line<W: Write>(writer: &mut W, value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn is_valid_rpc_id(val: &Value) -> bool {
+    val.is_string() || val.is_number()
+}
+
 fn handle_message(msg: &Value) -> Option<Value> {
     let Some(obj) = msg.as_object() else {
         return Some(rpc_error(
@@ -132,8 +142,21 @@ fn handle_message(msg: &Value) -> Option<Value> {
             "request must be a JSON object",
         ));
     };
+    if let Some(raw_id) = obj.get("id")
+        && !is_valid_rpc_id(raw_id)
+    {
+        return Some(rpc_error(
+            Value::Null,
+            ERR_INVALID_REQUEST,
+            "`id` must be a string or number",
+        ));
+    }
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
-        let id = obj.get("id").cloned().unwrap_or(Value::Null);
+        let id = obj
+            .get("id")
+            .filter(|v| is_valid_rpc_id(v))
+            .cloned()
+            .unwrap_or(Value::Null);
         return Some(rpc_error(
             id,
             ERR_INVALID_REQUEST,
@@ -599,10 +622,18 @@ mod tests {
         let responses = run_lines(&[
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
             json!({}),
+            json!({"jsonrpc": "2.0", "id": null, "method": "ping"}),
+            json!({"jsonrpc": "2.0", "id": true, "method": "ping"}),
+            json!({"jsonrpc": "2.0", "id": {"x": 1}, "method": "ping"}),
+            json!({"id": {"x": 1}}),
         ]);
-        assert_eq!(responses.len(), 2);
+        assert_eq!(responses.len(), 6);
         assert_eq!(responses[0]["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(responses[1]["error"]["code"], ERR_INVALID_REQUEST);
+        for resp in &responses[2..] {
+            assert_eq!(resp["error"]["code"], ERR_INVALID_REQUEST);
+            assert!(resp["id"].is_null());
+        }
 
         let mut reader = Cursor::new(b"1234567890\n{\"ok\":true}\n");
         assert!(matches!(

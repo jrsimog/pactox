@@ -315,7 +315,9 @@ impl StdioSession {
             timeout,
         )
         .await;
-        if matches!(res, Err(TransportError::Timeout { .. })) {
+        if matches!(res, Err(TransportError::Timeout { .. }))
+            || matches!(&res, Err(TransportError::Protocol(msg)) if msg.contains("exceeded"))
+        {
             self.poisoned = true;
             drop(self.stdin.take());
             drop(self.reader.take());
@@ -358,7 +360,9 @@ impl StdioSession {
             timeout,
         )
         .await;
-        if matches!(res, Err(TransportError::Timeout { .. })) {
+        if matches!(res, Err(TransportError::Timeout { .. }))
+            || matches!(&res, Err(TransportError::Protocol(msg)) if msg.contains("exceeded"))
+        {
             self.poisoned = true;
             drop(self.stdin.take());
             drop(self.reader.take());
@@ -701,6 +705,28 @@ pub fn redact_argv(argv: &[String]) -> Vec<String> {
             PendingValue::None => {}
         }
 
+        if arg.starts_with('-')
+            && let Some((key, val)) = arg.split_once('=')
+        {
+            if is_header_flag(key) {
+                out.push(format!("{key}={}", redact_header_value(val)));
+                continue;
+            }
+            if is_sensitive_flag(key) {
+                out.push(format!("{key}=[REDACTED]"));
+                continue;
+            }
+            if val.contains("://") {
+                out.push(format!("{key}={}", redact_url_credentials(val)));
+                continue;
+            }
+        }
+
+        if arg.contains("://") {
+            out.push(redact_url_credentials(arg));
+            continue;
+        }
+
         if let Some((key, val)) = arg.split_once('=') {
             if is_header_flag(key) {
                 out.push(format!("{key}={}", redact_header_value(val)));
@@ -721,11 +747,6 @@ pub fn redact_argv(argv: &[String]) -> Vec<String> {
         if is_sensitive_flag(arg) {
             out.push(arg.clone());
             pending = PendingValue::Secret;
-            continue;
-        }
-
-        if arg.contains("://") && arg.contains('@') {
-            out.push(redact_url_credentials(arg));
             continue;
         }
 
@@ -963,5 +984,25 @@ mod tests {
                 }
             ));
         });
+    }
+
+    #[test]
+    fn redact_argv_masks_url_authority_and_query_secrets() {
+        let args = vec![
+            "https://alice:mypass@mcp.example.com/mcp?token=abc".to_string(),
+            "https://mcp.example.com/sse?key=AIzaSecret".to_string(),
+            "https://mcp.example.com/sse?v=1&token=secret123".to_string(),
+            "--url=https://alice:mypass@mcp.example.com/mcp?token=abc".to_string(),
+        ];
+        let redacted = redact_argv(&args);
+        assert_eq!(
+            redacted,
+            vec![
+                "https://[REDACTED]@mcp.example.com/mcp?token=[REDACTED]",
+                "https://mcp.example.com/sse?key=[REDACTED]",
+                "https://mcp.example.com/sse?v=1&token=[REDACTED]",
+                "--url=https://[REDACTED]@mcp.example.com/mcp?token=[REDACTED]",
+            ]
+        );
     }
 }

@@ -66,6 +66,10 @@ class InstallerTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             build_release_urls("latest", resolve_target("Linux", "x86_64"))
+        with self.assertRaises(ValueError):
+            build_release_urls("0.3.0\n", resolve_target("Linux", "x86_64"))
+        rc_urls = build_release_urls("0.3.0-rc-1", resolve_target("Linux", "x86_64"))
+        self.assertEqual(rc_urls["tag"], "v0.3.0-rc-1")
 
     def test_parse_sha256sums_handles_valid_and_invalid_entries(self) -> None:
         digest_a = "a" * 64

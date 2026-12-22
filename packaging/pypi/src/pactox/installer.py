@@ -87,7 +87,7 @@ _TARGET_MAP: dict[tuple[str, str], dict[str, str]] = {
     },
 }
 
-_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z")
 _SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+)$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 

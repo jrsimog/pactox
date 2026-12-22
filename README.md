@@ -171,6 +171,8 @@ Start with defaults, then tailor only the controls your team cares about. Every 
 | `timeout` | `15` | Per-request timeout in seconds for live `stdio` or `http` capture |
 | `config` | `.pactox.toml` | Custom path to a TOML config file |
 | `sarif-output` | `pactox.sarif` | Output path for the generated SARIF 2.1.0 report |
+| `rules` | `""` | Optional path to a custom declarative rules TOML file (`[[rules]]`) |
+| `html-output` | `""` | Optional output path for an offline interactive HTML dashboard |
 | `comment` | `false` | Set `'true'` to post or update a single sanitized sticky PR comment (requires `pull-requests: write`) |
 | `github-token` | `github.token` | Token used when `comment` is enabled |
 | `version` | `auto` | Uses the pinned `v*` tag, resolves the version from `Cargo.toml` when pinned to a commit SHA, or falls back to `latest` |

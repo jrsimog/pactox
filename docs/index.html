@@ -974,7 +974,7 @@ check_conformance = false</code></pre>
         </div>
 
         <div class="ref-block" id="action-inputs">
-          <h3 class="display-md">17 GitHub Action Inputs (<code>action.yml</code>)</h3>
+          <h3 class="display-md">19 GitHub Action Inputs (<code>action.yml</code>)</h3>
           <div class="table-scroll" tabindex="0" role="region" aria-labelledby="inputs-caption">
             <table class="data-table stack-table">
               <caption id="inputs-caption">All supported inline inputs for jrsimog/pactox</caption>
@@ -1000,6 +1000,8 @@ check_conformance = false</code></pre>
                 <tr><th scope="row" data-label="Input"><code>timeout</code></th><td data-label="Default"><code>15</code></td><td data-label="Description">Per-request timeout in seconds for live stdio or http capture</td></tr>
                 <tr><th scope="row" data-label="Input"><code>config</code></th><td data-label="Default"><code>.pactox.toml</code></td><td data-label="Description">Custom path to a TOML configuration file</td></tr>
                 <tr><th scope="row" data-label="Input"><code>sarif-output</code></th><td data-label="Default"><code>pactox.sarif</code></td><td data-label="Description">Output path for the generated SARIF 2.1.0 report</td></tr>
+                <tr><th scope="row" data-label="Input"><code>rules</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Optional path to a custom declarative rules TOML file (<code>[[rules]]</code>)</td></tr>
+                <tr><th scope="row" data-label="Input"><code>html-output</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Optional output path for an offline interactive HTML dashboard</td></tr>
                 <tr><th scope="row" data-label="Input"><code>comment</code></th><td data-label="Default"><code>false</code></td><td data-label="Description">Set <code>true</code> to post or update a sanitized sticky PR comment (requires <code>pull-requests: write</code>)</td></tr>
                 <tr><th scope="row" data-label="Input"><code>github-token</code></th><td data-label="Default"><code>github.token</code></td><td data-label="Description">Token used when <code>comment</code> is enabled</td></tr>
                 <tr><th scope="row" data-label="Input"><code>version</code></th><td data-label="Default"><code>auto</code></td><td data-label="Description">Release tag matching pinned ref or <code>Cargo.toml</code>, or explicit tag like <code>v0.3.0</code></td></tr>

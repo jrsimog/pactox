@@ -160,7 +160,7 @@ pub async fn run_ai_audit_async(
         return Ok(Vec::new());
     }
     validate_http_url(&config.base_url)?;
-    let model = validate_model_name(&config.model)?;
+    let model = validate_model_name(config.provider, &config.model)?;
     let api_key = config.api_key.trim();
     if api_key.is_empty() && config.provider != AiProvider::OpenAiCompatible {
         return Err(TransportError::InvalidConfig(format!(
@@ -304,19 +304,28 @@ pub async fn run_ai_audit_async(
     parse_ai_findings(&content_text)
 }
 
-fn validate_model_name(raw: &str) -> Result<&str, TransportError> {
+fn validate_model_name(provider: AiProvider, raw: &str) -> Result<&str, TransportError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(TransportError::InvalidConfig(
             "AI model name must not be empty".to_string(),
         ));
     }
-    if trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains('?')
-        || trimmed.contains('#')
+    if matches!(provider, AiProvider::Gemini) {
+        let valid_chars = trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !valid_chars || trimmed == "." || trimmed.contains("..") {
+            return Err(TransportError::InvalidConfig(format!(
+                "invalid AI model identifier `{trimmed}`"
+            )));
+        }
+        return Ok(trimmed);
+    }
+    if trimmed.starts_with('/')
+        || trimmed.ends_with('/')
         || trimmed.contains("..")
-        || trimmed.chars().any(char::is_control)
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
     {
         return Err(TransportError::InvalidConfig(format!(
             "invalid AI model identifier `{trimmed}`"
@@ -461,22 +470,7 @@ fn extract_provider_text(provider: AiProvider, envelope: &Value) -> Result<Strin
 }
 
 fn parse_ai_findings(raw_text: &str) -> Result<Vec<Finding>, TransportError> {
-    let stripped = strip_code_fence(raw_text.trim());
-    let parsed: Value = match serde_json::from_str(stripped) {
-        Ok(val) => val,
-        Err(first_err) => match extract_embedded_json(raw_text) {
-            Some(candidate) => serde_json::from_str(candidate).map_err(|err| {
-                TransportError::Protocol(format!(
-                    "AI analyzer did not return valid JSON findings: {err}"
-                ))
-            })?,
-            None => {
-                return Err(TransportError::Protocol(format!(
-                    "AI analyzer did not return valid JSON findings: {first_err}"
-                )));
-            }
-        },
-    };
+    let parsed = parse_findings_envelope(raw_text)?;
     let Some(items) = parsed.get("findings").and_then(Value::as_array) else {
         return Err(TransportError::Protocol(
             "AI analyzer JSON omitted `findings` array".to_string(),
@@ -529,20 +523,54 @@ fn strip_code_fence(text: &str) -> &str {
     trimmed
 }
 
-fn extract_embedded_json(text: &str) -> Option<&str> {
-    if let Some(start_fence) = text.find("```") {
-        let after_open = &text[start_fence + 3..];
+fn parse_findings_envelope(raw_text: &str) -> Result<Value, TransportError> {
+    let stripped = strip_code_fence(raw_text.trim());
+    let direct_parse = serde_json::from_str::<Value>(stripped);
+    if let Ok(val) = &direct_parse
+        && val.get("findings").and_then(Value::as_array).is_some()
+    {
+        return Ok(val.clone());
+    }
+
+    let mut search = raw_text;
+    while let Some(start_fence) = search.find("```") {
+        let after_open = &search[start_fence + 3..];
         let body = after_open
             .split_once('\n')
             .map_or(after_open, |(_, rest)| rest);
-        if let Some(end_fence) = body.find("```") {
-            let candidate = body[..end_fence].trim();
-            if candidate.starts_with('{') {
-                return Some(candidate);
-            }
+        let Some(end_fence) = body.find("```") else {
+            break;
+        };
+        let candidate = body[..end_fence].trim();
+        if let Ok(val) = serde_json::from_str::<Value>(candidate)
+            && val.get("findings").and_then(Value::as_array).is_some()
+        {
+            return Ok(val);
+        }
+        search = &body[end_fence + 3..];
+    }
+
+    for (start, ch) in raw_text.char_indices() {
+        if ch != '{' {
+            continue;
+        }
+        if let Some(candidate) = extract_balanced_object(raw_text, start)
+            && let Ok(val) = serde_json::from_str::<Value>(candidate)
+            && val.get("findings").and_then(Value::as_array).is_some()
+        {
+            return Ok(val);
         }
     }
-    let start = text.find('{')?;
+
+    match direct_parse {
+        Ok(val) => Ok(val),
+        Err(err) => Err(TransportError::Protocol(format!(
+            "AI analyzer did not return valid JSON findings: {err}"
+        ))),
+    }
+}
+
+fn extract_balanced_object(text: &str, start: usize) -> Option<&str> {
     let bytes = text.as_bytes();
     let mut depth = 0usize;
     let mut in_string = false;
@@ -701,8 +729,34 @@ mod tests {
 
     #[test]
     fn validates_model_url_query_preservation_and_plaintext_rejection() {
-        assert!(validate_model_name("../evil").is_err());
-        assert!(validate_model_name("models/gemini").is_err());
+        assert!(validate_model_name(AiProvider::Gemini, "../evil").is_err());
+        assert!(validate_model_name(AiProvider::Gemini, "models/gemini").is_err());
+        assert!(validate_model_name(AiProvider::Gemini, "%2e%2e%2fadmin").is_err());
+        assert!(
+            validate_model_name(AiProvider::Gemini, "gemini-2.5-flash:batchGenerateContent")
+                .is_err()
+        );
+        assert_eq!(
+            validate_model_name(AiProvider::OpenAiCompatible, "openai/gpt-4o-mini").unwrap(),
+            "openai/gpt-4o-mini"
+        );
+        assert_eq!(
+            validate_model_name(AiProvider::OpenAiCompatible, "llama3.2:latest").unwrap(),
+            "llama3.2:latest"
+        );
+        assert!(validate_model_name(AiProvider::OpenAiCompatible, "/leading").is_err());
+        assert!(validate_model_name(AiProvider::OpenAiCompatible, "a..b").is_err());
+
+        let prose_with_templates = concat!(
+            "Tool get_repo uses /repos/{owner}/{repo} and schema {\"type\":\"object\"}.\n",
+            "Stray { brace before JSON.\n",
+            "```json\n{\"type\":\"string\"}\n```\n",
+            "```json\n{\"findings\":[{\"rule\":\"PX-AI-001\",\"target\":\"tool:x\",\"message\":\"bad\"}]}\n```"
+        );
+        let parsed = parse_ai_findings(prose_with_templates).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].rule_id.0, "PX-AI-001");
+
         let azure = build_provider_endpoint(
             "https://example.openai.azure.com/openai/deployments/gpt4?api-version=2024-06-01",
             AiProvider::OpenAi,

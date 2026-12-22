@@ -121,6 +121,26 @@ test('getCacheBinaryPath honors PACTOX_CACHE_DIR precedence', () => {
   );
 });
 
+test('getCacheBinaryPath versions vendor directory and buildReleaseUrls allows hyphenated prerelease', () => {
+  const tmpPkg = fs.mkdtempSync(path.join(os.tmpdir(), 'pactox-pkg-test-'));
+  try {
+    const resolved = getCacheBinaryPath({
+      version: '0.3.0-rc-1',
+      targetInfo: resolveTarget('linux', 'x64'),
+      env: {},
+      packageDir: tmpPkg,
+    });
+    assert.equal(
+      resolved,
+      path.join(tmpPkg, 'vendor', 'v0.3.0-rc-1', 'x86_64-unknown-linux-gnu', 'pactox')
+    );
+    const urls = buildReleaseUrls('0.3.0-rc-1', resolveTarget('linux', 'x64'));
+    assert.equal(urls.tag, 'v0.3.0-rc-1');
+  } finally {
+    fs.rmSync(tmpPkg, { recursive: true, force: true });
+  }
+});
+
 test('npm package version matches workspace Cargo.toml', () => {
   const cargoToml = fs.readFileSync(path.join(REPO_ROOT, 'Cargo.toml'), 'utf8');
   const match = cargoToml.match(/^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);

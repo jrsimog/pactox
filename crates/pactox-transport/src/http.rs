@@ -495,6 +495,7 @@ impl HttpMcpSession {
             Ok(inner) => inner,
             Err(_) => {
                 stream.eof = true;
+                stream.buffer.clear();
                 Err(TransportError::Timeout {
                     operation: method,
                     timeout_secs: self.timeout.as_secs(),

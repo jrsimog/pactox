@@ -67,9 +67,39 @@ pub(crate) fn serve_lsp<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> R
             LspFrame::Message(val) => val,
         };
 
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-        let id = msg.get("id").cloned();
-        let params = msg.get("params").unwrap_or(&Value::Null);
+        let Some(obj) = msg.as_object() else {
+            write_lsp_message(
+                &mut writer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": ERR_INVALID_REQUEST,
+                        "message": "request must be a JSON object"
+                    }
+                }),
+            )?;
+            continue;
+        };
+        let id = obj
+            .get("id")
+            .filter(|v| v.is_string() || v.is_number())
+            .cloned();
+        let Some(method) = obj.get("method").and_then(Value::as_str) else {
+            write_lsp_message(
+                &mut writer,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": id.unwrap_or(Value::Null),
+                    "error": {
+                        "code": ERR_INVALID_REQUEST,
+                        "message": "missing string `method` field"
+                    }
+                }),
+            )?;
+            continue;
+        };
+        let params = obj.get("params").unwrap_or(&Value::Null);
 
         if method == "exit" {
             return Ok(i32::from(!shutdown_requested));
@@ -571,7 +601,29 @@ fn rule_token_at_column(line: &str, col: usize) -> Option<String> {
     }
 }
 
+fn is_json_key_on_line(line: &str, key: &str) -> bool {
+    let needle = format!("\"{key}\"");
+    let mut start = 0;
+    while let Some(offset) = line[start..].find(&needle) {
+        let idx = start + offset;
+        let after = &line[idx + needle.len()..];
+        if after.trim_start().starts_with(':') {
+            return true;
+        }
+        start = idx + needle.len();
+    }
+    false
+}
+
 fn find_line_for_server_key(text: &str, server_id: &str, key: &str) -> Option<usize> {
+    if let Some(start_line) = text.lines().position(|l| is_json_key_on_line(l, server_id))
+        && let Some(rel) = text
+            .lines()
+            .skip(start_line)
+            .position(|l| is_json_key_on_line(l, key))
+    {
+        return Some(start_line + rel);
+    }
     let server_needle = format!("\"{server_id}\"");
     let key_needle = format!("\"{key}\"");
     if let Some(start_line) = find_line_containing(text, &server_needle)
@@ -779,5 +831,36 @@ mod tests {
         let abrupt_exit = encode_frame(&json!({"jsonrpc":"2.0","method":"exit"}));
         let mut out2 = Vec::new();
         assert_eq!(serve_lsp(Cursor::new(abrupt_exit), &mut out2).unwrap(), 1);
+
+        let mut malformed = Vec::new();
+        malformed.extend(encode_frame(&json!({"jsonrpc":"2.0","id":1})));
+        malformed.extend(encode_frame(&json!({})));
+        let mut out3 = Vec::new();
+        assert_eq!(serve_lsp(Cursor::new(malformed), &mut out3).unwrap(), 0);
+        let frames3 = decode_frames(&out3);
+        assert_eq!(frames3.len(), 2);
+        assert_eq!(frames3[0]["error"]["code"], ERR_INVALID_REQUEST);
+        assert_eq!(frames3[0]["id"], 1);
+        assert_eq!(frames3[1]["error"]["code"], ERR_INVALID_REQUEST);
+        assert!(frames3[1]["id"].is_null());
+
+        let multi_cfg = concat!(
+            "{\n",
+            "  \"mcpServers\": {\n",
+            "    \"alpha\": {\n",
+            "      \"type\": \"http\",\n",
+            "      \"url\": \"https://a.example.com/mcp\",\n",
+            "      \"headers\": { \"Authorization\": \"Bearer ${ALPHA_TOKEN}\" }\n",
+            "    },\n",
+            "    \"http\": {\n",
+            "      \"command\": \"node\",\n",
+            "      \"env\": { \"Authorization\": \"Bearer hardcoded\" }\n",
+            "    }\n",
+            "  }\n",
+            "}\n"
+        );
+        let diags = diagnose_mcp_config(multi_cfg);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0]["range"]["start"]["line"], 9);
     }
 }

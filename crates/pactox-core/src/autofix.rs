@@ -236,14 +236,28 @@ pub(crate) fn scrub_ansi_and_unicode(text: &str) -> (String, bool, bool) {
                     }
                 }
                 Some(']' | 'P' | 'X' | '^' | '_') => {
-                    let _ = chars.next();
-                    while let Some(seq) = chars.next() {
+                    let mut lookahead = chars.clone();
+                    let _ = lookahead.next();
+                    let mut found_terminator = false;
+                    let mut inner_unicode = false;
+                    while let Some(seq) = lookahead.next() {
                         if seq == '\x07' {
+                            found_terminator = true;
                             break;
                         }
-                        if seq == '\x1b' && chars.peek() == Some(&'\\') {
-                            let _ = chars.next();
+                        if seq == '\x1b' && lookahead.peek() == Some(&'\\') {
+                            let _ = lookahead.next();
+                            found_terminator = true;
                             break;
+                        }
+                        if is_suspicious_unicode_char(seq) {
+                            inner_unicode = true;
+                        }
+                    }
+                    if found_terminator {
+                        chars = lookahead;
+                        if inner_unicode {
+                            had_unicode = true;
                         }
                     }
                 }
@@ -270,6 +284,62 @@ pub(crate) fn scrub_ansi_and_unicode(text: &str) -> (String, bool, bool) {
     }
 
     (cleaned, had_unicode, had_ansi)
+}
+
+pub(crate) fn strip_invisible_and_csi(text: &str) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    let _ = chars.next();
+                    while let Some(&c) = chars.peek() {
+                        if ('0'..='?').contains(&c) {
+                            let _ = chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    while let Some(&c) = chars.peek() {
+                        if ('!'..='/').contains(&c) {
+                            let _ = chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    if let Some(&c) = chars.peek()
+                        && ('@'..='~').contains(&c)
+                    {
+                        let _ = chars.next();
+                    }
+                }
+                Some('(' | ')' | '*' | '+') => {
+                    let _ = chars.next();
+                    if let Some(&c) = chars.peek()
+                        && (' '..='~').contains(&c)
+                    {
+                        let _ = chars.next();
+                    }
+                }
+                Some(']' | 'P' | 'X' | '^' | '_') => {
+                    let _ = chars.next();
+                }
+                Some(c) if ('0'..='~').contains(&c) => {
+                    let _ = chars.next();
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if ch == '\x07' || is_suspicious_unicode_char(ch) {
+            continue;
+        }
+        cleaned.push(ch);
+    }
+
+    cleaned
 }
 
 fn scrub_string(text: &mut String, target: &str, fixes: &mut Vec<AppliedFix>) {
@@ -307,9 +377,19 @@ fn scrub_json(value: &mut Value, target: &str, depth: usize, fixes: &mut Vec<App
         }
         Value::Object(map) => {
             let old = std::mem::take(map);
+            let mut dirty_entries = Vec::new();
             for (mut k, mut v) in old {
-                scrub_string(&mut k, target, fixes);
+                let mut key_fixes = Vec::new();
+                scrub_string(&mut k, target, &mut key_fixes);
                 scrub_json(&mut v, target, depth + 1, fixes);
+                if key_fixes.is_empty() {
+                    map.insert(k, v);
+                } else {
+                    fixes.extend(key_fixes);
+                    dirty_entries.push((k, v));
+                }
+            }
+            for (k, v) in dirty_entries {
                 map.entry(k).or_insert(v);
             }
         }
@@ -341,8 +421,17 @@ fn fix_schema_node(
 
     if let Some(Value::Array(required)) = map.get_mut("required") {
         let mut removed = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut deduped = 0usize;
         required.retain(|item| match item.as_str() {
-            Some(key) if prop_keys.contains(key) => true,
+            Some(key) if prop_keys.contains(key) => {
+                if seen.insert(key.to_string()) {
+                    true
+                } else {
+                    deduped += 1;
+                    false
+                }
+            }
             Some(key) => {
                 removed.push(key.to_string());
                 false
@@ -354,6 +443,13 @@ fn fix_schema_node(
                 rule_id: "PX-CMP-001".to_string(),
                 target: target.to_string(),
                 description: format!("removed dangling required key `{key}` at `{path}`"),
+            });
+        }
+        if deduped > 0 {
+            fixes.push(AppliedFix {
+                rule_id: "PX-CMP-001".to_string(),
+                target: target.to_string(),
+                description: format!("removed {deduped} duplicate required key(s) at `{path}`"),
             });
         }
     }
@@ -635,5 +731,47 @@ mod tests {
 
         let second = autofix_snapshot(&first.snapshot, Provider::default_profiles());
         assert!(second.fixes.is_empty());
+    }
+
+    #[test]
+    fn autofix_preserves_unterminated_osc_clean_keys_osc_unicode_fix_and_dedups_required() {
+        let snap = ContractSnapshot {
+            schema_version: "1".to_string(),
+            server: ServerIdentity {
+                name: "srv".to_string(),
+                version: "1.0.0".to_string(),
+                protocol_version: "2026-07-28".to_string(),
+            },
+            tools: vec![ToolContract {
+                name: "inspect".to_string(),
+                description: "\x1b]0;hi\u{200b}\x07done \x1b]Keep this text".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "\u{001b}[31mid": {"type": "number"},
+                        "id": {"type": "string"}
+                    },
+                    "required": ["id", "id\u{200b}"]
+                }),
+                output_schema: None,
+                annotations: None,
+            }],
+            resources: vec![],
+            prompts: vec![],
+        };
+
+        let report = autofix_snapshot(&snap, Provider::default_profiles());
+        assert_eq!(report.snapshot.tools[0].description, "done ]Keep this text");
+        assert_eq!(
+            report.snapshot.tools[0].input_schema["properties"]["id"]["type"],
+            json!("string")
+        );
+        assert_eq!(
+            report.snapshot.tools[0].input_schema["required"],
+            json!(["id"])
+        );
+        assert!(report.fixes.iter().any(|f| f.rule_id == "PX-SEC-001"));
+        assert!(report.fixes.iter().any(|f| f.rule_id == "PX-SEC-002"));
+        assert!(report.fixes.iter().any(|f| f.rule_id == "PX-CMP-001"));
     }
 }

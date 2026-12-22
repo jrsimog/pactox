@@ -154,6 +154,7 @@ function downloadToFile(rawUrl, destPath, redirectCount = 0) {
       return;
     }
 
+    let activeFail = null;
     const req = https.get(
       parsed,
       { headers: { 'User-Agent': `pactox-npm/${DEFAULT_VERSION}` } },
@@ -184,7 +185,20 @@ function downloadToFile(rawUrl, destPath, redirectCount = 0) {
 
         let totalBytes = 0;
         let settled = false;
+        let outClosed = false;
         const out = fs.createWriteStream(destPath);
+        out.once('close', () => {
+          outClosed = true;
+        });
+
+        const cleanupAndReject = (err) => {
+          try {
+            fs.rmSync(destPath, { force: true });
+          } catch {
+            // Best-effort cleanup; parent tmpDir is also removed in ensureBinary.
+          }
+          reject(err);
+        };
 
         const fail = (err) => {
           if (settled) {
@@ -192,16 +206,14 @@ function downloadToFile(rawUrl, destPath, redirectCount = 0) {
           }
           settled = true;
           res.destroy();
-          out.once('close', () => {
-            try {
-              fs.rmSync(destPath, { force: true });
-            } catch {
-              // Best-effort cleanup; parent tmpDir is also removed in ensureBinary.
-            }
-            reject(err);
-          });
-          out.destroy();
+          if (outClosed) {
+            cleanupAndReject(err);
+          } else {
+            out.once('close', () => cleanupAndReject(err));
+            out.destroy();
+          }
         };
+        activeFail = fail;
 
         res.on('data', (chunk) => {
           totalBytes += chunk.length;
@@ -232,7 +244,13 @@ function downloadToFile(rawUrl, destPath, redirectCount = 0) {
     req.setTimeout(REQUEST_TIMEOUT_MS, () => {
       req.destroy(new Error(`Download timed out after ${REQUEST_TIMEOUT_MS}ms.`));
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (activeFail) {
+        activeFail(err);
+      } else {
+        reject(err);
+      }
+    });
   });
 }
 

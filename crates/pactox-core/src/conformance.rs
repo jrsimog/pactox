@@ -111,8 +111,10 @@ fn contains_non_url_host_path(lower: &str) -> bool {
         while let Some(offset) = lower[start..].find(marker) {
             let idx = start + offset;
             let token_start = lower[..idx]
-                .rfind(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '[' | '{'))
-                .map_or(0, |pos| pos + 1);
+                .char_indices()
+                .rev()
+                .find(|(_, c)| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '[' | '{'))
+                .map_or(0, |(pos, c)| pos + c.len_utf8());
             let prefix = &lower[token_start..idx];
             if !prefix.contains("http://") && !prefix.contains("https://") {
                 return true;
@@ -505,6 +507,18 @@ mod tests {
                 &json!({"isError": true, "content": [{"type": "text", "text": "failed"}]})
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn detect_error_leak_handles_multibyte_whitespace_without_panicking() {
+        assert_eq!(
+            detect_error_leak("error:\u{00a0}/users/alice/secret.key"),
+            Some("host filesystem path")
+        );
+        assert_eq!(
+            detect_error_leak("GET\u{2003}https://api.example.com/users/42"),
+            None
         );
     }
 }

@@ -58,7 +58,11 @@ download_file() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto '=https' --tlsv1.2 "$url" -o "$dest"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q --https-only --secure-protocol=TLSv1_2 -O "$dest" "$url"
+    if wget --help 2>&1 | grep -q -- '--https-only'; then
+      wget -q --https-only --secure-protocol=TLSv1_2 -O "$dest" "$url"
+    else
+      fail "installed wget does not support --https-only (such as BusyBox wget). Install curl or GNU wget to download pactox securely."
+    fi
   else
     fail "curl or wget is required to download pactox."
   fi
