@@ -2,8 +2,7 @@
 set -eu
 
 REPO="jrsimog/pactox"
-DEFAULT_INSTALL_DIR="${HOME}/.local/bin"
-INSTALL_DIR="${PACTOX_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
+INSTALL_DIR="${PACTOX_INSTALL_DIR:-${HOME:-}/.local/bin}"
 VERSION_INPUT="${PACTOX_VERSION:-latest}"
 
 fail() {
@@ -13,13 +12,17 @@ fail() {
 
 validate_version() {
   case "$1" in
+    *"
+"*)
+      fail "invalid PACTOX_VERSION '$1'. Newlines are not allowed."
+      ;;
     latest)
       printf '%s' "latest"
       ;;
     *)
       normalized="${1#v}"
       version_tag="v${normalized}"
-      if ! printf '%s' "$version_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+      if ! printf '%s\n' "$version_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
         fail "invalid PACTOX_VERSION '$1'. Expected 'latest' or semver such as '0.3.0' or 'v0.3.0'."
       fi
       printf '%s' "$version_tag"
@@ -53,9 +56,9 @@ download_file() {
   url="$1"
   dest="$2"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$url" -o "$dest"
+    curl -fsSL --proto '=https' --tlsv1.2 "$url" -o "$dest"
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$dest" "$url"
+    wget -q --https-only --secure-protocol=TLSv1_2 -O "$dest" "$url"
   else
     fail "curl or wget is required to download pactox."
   fi
@@ -85,10 +88,20 @@ main() {
     base_url="https://github.com/${REPO}/releases/download/${version_tag}"
   fi
 
+  [ -n "$INSTALL_DIR" ] && [ "$INSTALL_DIR" != "/.local/bin" ] || fail "HOME is unset; set PACTOX_INSTALL_DIR explicitly."
   command -v tar >/dev/null 2>&1 || fail "tar is required to extract the release archive."
 
   tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT INT TERM
+  staged=""
+  cleanup() {
+    rm -rf "$tmp_dir"
+    if [ -n "$staged" ] && [ -e "$staged" ]; then
+      rm -f "$staged"
+    fi
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   printf 'Downloading %s (%s)...\n' "$archive" "$version_tag"
   download_file "${base_url}/${archive}" "${tmp_dir}/${archive}"
@@ -113,11 +126,12 @@ main() {
   cp "${tmp_dir}/pactox" "$staged"
   chmod 0755 "$staged"
   mv -f "$staged" "${INSTALL_DIR}/pactox"
+  staged=""
 
   installed_version="$("${INSTALL_DIR}/pactox" --version)"
   printf 'Installed %s to %s/pactox (SHA-256 verified).\n' "$installed_version" "$INSTALL_DIR"
 
-  case ":${PATH}:" in
+  case ":${PATH:-}:" in
     *":${INSTALL_DIR}:"*)
       ;;
     *)

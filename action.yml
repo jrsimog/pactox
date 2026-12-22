@@ -67,6 +67,14 @@ inputs:
     description: 'Optional file path to write SARIF 2.1.0 results for GitHub Code Scanning.'
     required: false
     default: 'pactox.sarif'
+  rules:
+    description: 'Optional path to a custom declarative rules TOML file ([[rules]]).'
+    required: false
+    default: ''
+  html-output:
+    description: 'Optional file path to write an offline interactive HTML dashboard.'
+    required: false
+    default: ''
   comment:
     description: 'Set to true to post or update a single sanitized sticky PR comment (requires pull-requests: write).'
     required: false
@@ -125,7 +133,16 @@ runs:
               ;;
           esac
         else
-          RESOLVED_VERSION="${PACTOX_VERSION}"
+          if [ "${PACTOX_VERSION}" = "latest" ]; then
+            RESOLVED_VERSION="latest"
+          else
+            NORMALIZED_VER="${PACTOX_VERSION#v}"
+            RESOLVED_VERSION="v${NORMALIZED_VER}"
+            if ! printf '%s' "${RESOLVED_VERSION}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
+              echo "Invalid version input '${PACTOX_VERSION}'. Expected 'auto', 'latest', or semver." >&2
+              exit 2
+            fi
+          fi
         fi
         if [ "${RESOLVED_VERSION}" = "latest" ]; then
           BASE_URL="https://github.com/jrsimog/pactox/releases/latest/download"
@@ -135,8 +152,8 @@ runs:
         TMP_DIR="$(mktemp -d)"
         trap 'rm -rf "${TMP_DIR}"' EXIT
         ARCHIVE="pactox-${TARGET}.${EXT}"
-        curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
-        curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP_DIR}/SHA256SUMS"
+        curl -fsSL --proto '=https' --tlsv1.2 "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
+        curl -fsSL --proto '=https' --tlsv1.2 "${BASE_URL}/SHA256SUMS" -o "${TMP_DIR}/SHA256SUMS"
         EXPECTED_HASH="$(awk -v file="${ARCHIVE}" '$2 == file || $2 == "*" file { print $1; exit }' "${TMP_DIR}/SHA256SUMS")"
         if [ -z "${EXPECTED_HASH}" ]; then
           echo "Checksum entry not found for ${ARCHIVE} in SHA256SUMS" >&2
@@ -159,7 +176,14 @@ runs:
         elif command -v unzip >/dev/null 2>&1; then
           unzip -q "${TMP_DIR}/${ARCHIVE}" -d "${TMP_DIR}"
         else
-          powershell.exe -NoProfile -Command "Expand-Archive -Path '${TMP_DIR}/${ARCHIVE}' -DestinationPath '${TMP_DIR}' -Force"
+          WIN_ZIP="${TMP_DIR}/${ARCHIVE}"
+          WIN_DEST="${TMP_DIR}"
+          if command -v cygpath >/dev/null 2>&1; then
+            WIN_ZIP="$(cygpath -w "${WIN_ZIP}")"
+            WIN_DEST="$(cygpath -w "${WIN_DEST}")"
+          fi
+          PACTOX_ZIP_PATH="${WIN_ZIP}" PACTOX_DEST_DIR="${WIN_DEST}" \
+            powershell.exe -NoProfile -Command 'Expand-Archive -LiteralPath $env:PACTOX_ZIP_PATH -DestinationPath $env:PACTOX_DEST_DIR -Force'
         fi
         INSTALL_DIR="${RUNNER_TEMP}/pactox-bin"
         mkdir -p "${INSTALL_DIR}"
@@ -183,6 +207,8 @@ runs:
         PACTOX_MAX_TOKENS: ${{ inputs.max-tokens }}
         PACTOX_MAX_DELTA: ${{ inputs.max-delta }}
         PACTOX_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        PACTOX_RULES: ${{ inputs.rules }}
+        PACTOX_HTML_OUTPUT: ${{ inputs.html-output }}
       run: |
         set -euo pipefail
         SRC_COUNT=0
@@ -251,6 +277,12 @@ runs:
         fi
         if [ -n "${PACTOX_SARIF_OUTPUT}" ]; then
           ARGS+=(--sarif-out "${PACTOX_SARIF_OUTPUT}")
+        fi
+        if [ -n "${PACTOX_RULES}" ]; then
+          ARGS+=(--rules "${PACTOX_RULES}")
+        fi
+        if [ -n "${PACTOX_HTML_OUTPUT}" ]; then
+          ARGS+=(--html-out "${PACTOX_HTML_OUTPUT}")
         fi
         RC=0
         pactox check "${ARGS[@]}" || RC=$?

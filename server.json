@@ -15,6 +15,7 @@
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "pactox",
       "version": "0.3.0",
+      "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
@@ -30,6 +31,7 @@
       "registryBaseUrl": "https://pypi.org",
       "identifier": "pactox",
       "version": "0.3.0",
+      "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
       },

@@ -354,7 +354,7 @@
       setSevBadge(spotSev, "✓ Pass", "sev-low");
       if (spotDesc) {
         spotDesc.textContent =
-          `All ${total} deterministic contract, compatibility, token, security, and conformance gates verified with 0 blocking findings.`;
+          `All ${total} built-in contract, compatibility, token, security, conformance, and opt-in AI gates verified with 0 blocking findings.`;
       }
       if (spotCmd) spotCmd.textContent = "$ pactox explain PX-BRK-001";
       if (countEl && currentFilter === "all") {

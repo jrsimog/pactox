@@ -43,7 +43,7 @@ function resolveTarget(platform = process.platform, arch = process.arch) {
 
 function buildReleaseUrls(version = DEFAULT_VERSION, targetInfo = resolveTarget()) {
   const normalized = String(version).replace(/^v/, '');
-  if (!/^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$/.test(normalized)) {
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(normalized)) {
     throw new Error(`Invalid pactox version '${version}'.`);
   }
   const tag = `v${normalized}`;
@@ -93,8 +93,16 @@ function verifySha256(filePath, expectedHex) {
     throw new Error(`Malformed expected SHA-256 digest '${expectedHex}'.`);
   }
   const hash = crypto.createHash('sha256');
-  const data = fs.readFileSync(filePath);
-  hash.update(data);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(65536);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
   const actualBuf = hash.digest();
   const expectedBuf = Buffer.from(normalizedExpected, 'hex');
   if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
@@ -126,7 +134,7 @@ function getCacheBinaryPath(options = {}) {
 
   const vendorRoot = path.join(packageDir, 'vendor');
   if (fs.existsSync(vendorRoot) ? isWritableDir(vendorRoot) : isWritableDir(packageDir)) {
-    return path.join(vendorRoot, targetInfo.target, targetInfo.bin);
+    return path.join(vendorRoot, `v${version}`, targetInfo.target, targetInfo.bin);
   }
 
   const baseCache =
@@ -137,9 +145,15 @@ function getCacheBinaryPath(options = {}) {
 }
 
 function downloadToFile(rawUrl, destPath, redirectCount = 0) {
-  const parsed = validateDownloadUrl(rawUrl);
-
   return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = validateDownloadUrl(rawUrl);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
     const req = https.get(
       parsed,
       { headers: { 'User-Agent': `pactox-npm/${DEFAULT_VERSION}` } },
@@ -151,7 +165,13 @@ function downloadToFile(rawUrl, destPath, redirectCount = 0) {
             reject(new Error(`Exceeded maximum redirect count (${MAX_REDIRECTS}) while downloading pactox.`));
             return;
           }
-          const nextUrl = new URL(res.headers.location, parsed).toString();
+          let nextUrl;
+          try {
+            nextUrl = new URL(res.headers.location, parsed).toString();
+          } catch (err) {
+            reject(new Error(`Invalid redirect location header: ${err.message}`));
+            return;
+          }
           downloadToFile(nextUrl, destPath, redirectCount + 1).then(resolve, reject);
           return;
         }
@@ -172,9 +192,15 @@ function downloadToFile(rawUrl, destPath, redirectCount = 0) {
           }
           settled = true;
           res.destroy();
+          out.once('close', () => {
+            try {
+              fs.rmSync(destPath, { force: true });
+            } catch {
+              // Best-effort cleanup; parent tmpDir is also removed in ensureBinary.
+            }
+            reject(err);
+          });
           out.destroy();
-          fs.rmSync(destPath, { force: true });
-          reject(err);
         };
 
         res.on('data', (chunk) => {
@@ -232,7 +258,7 @@ function extractArchive(archivePath, destDir, ext) {
     [
       '-NoProfile',
       '-Command',
-      'Expand-Archive -Path $env:PACTOX_ZIP_PATH -DestinationPath $env:PACTOX_DEST_DIR -Force',
+      'Expand-Archive -LiteralPath $env:PACTOX_ZIP_PATH -DestinationPath $env:PACTOX_DEST_DIR -Force',
     ],
     {
       stdio: 'pipe',
@@ -305,18 +331,33 @@ async function ensureBinary(options = {}) {
     extractArchive(archivePath, extractDir, targetInfo.ext);
 
     const extractedBin = path.join(extractDir, targetInfo.bin);
-    if (!fs.existsSync(extractedBin)) {
+    let binStat;
+    try {
+      binStat = fs.lstatSync(extractedBin);
+    } catch {
       throw new Error(`Extracted archive '${urls.archive}' did not contain '${targetInfo.bin}'.`);
+    }
+    if (!binStat.isFile()) {
+      throw new Error(`Extracted '${targetInfo.bin}' is not a regular file.`);
     }
 
     const destDir = path.dirname(binaryPath);
     fs.mkdirSync(destDir, { recursive: true });
     const stagedPath = path.join(destDir, `.${targetInfo.bin}.tmp.${process.pid}`);
-    fs.copyFileSync(extractedBin, stagedPath);
-    if (process.platform !== 'win32') {
-      fs.chmodSync(stagedPath, 0o755);
+    try {
+      fs.copyFileSync(extractedBin, stagedPath);
+      if (process.platform !== 'win32') {
+        fs.chmodSync(stagedPath, 0o755);
+      }
+      moveFileAtomic(stagedPath, binaryPath);
+    } catch (err) {
+      try {
+        fs.rmSync(stagedPath, { force: true });
+      } catch {
+        // Best-effort cleanup of staging file.
+      }
+      throw err;
     }
-    moveFileAtomic(stagedPath, binaryPath);
 
     return binaryPath;
   } finally {

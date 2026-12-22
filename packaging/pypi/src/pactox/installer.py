@@ -87,7 +87,7 @@ _TARGET_MAP: dict[tuple[str, str], dict[str, str]] = {
     },
 }
 
-_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?$")
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")
 _SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+)$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -300,10 +300,14 @@ def ensure_binary(
 
         binary_path.parent.mkdir(parents=True, exist_ok=True)
         staged = binary_path.parent / f".{info['bin']}.tmp.{os.getpid()}"
-        _extract_binary(archive_path, staged, info["ext"], info["bin"])
-        if os.name != "nt":
-            staged.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
-        os.replace(staged, binary_path)
+        try:
+            _extract_binary(archive_path, staged, info["ext"], info["bin"])
+            if os.name != "nt":
+                staged.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+            os.replace(staged, binary_path)
+        except Exception:
+            staged.unlink(missing_ok=True)
+            raise
         return binary_path
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

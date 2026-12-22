@@ -19,7 +19,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         completed = subprocess.run([str(binary_path), *args], check=False)
+    except KeyboardInterrupt:
+        return 130
     except OSError as exc:
         print(f"pactox: failed to execute binary ({exc})", file=sys.stderr)
         return 2
-    return int(completed.returncode)
+    rc = int(completed.returncode)
+    if rc < 0:
+        return 128 + abs(rc)
+    return rc
