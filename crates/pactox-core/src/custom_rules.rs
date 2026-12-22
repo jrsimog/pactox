@@ -6,6 +6,8 @@ use serde_json::Value;
 use crate::model::ContractSnapshot;
 use crate::rules::{Finding, RuleCategory, RuleId, Severity};
 
+const MAX_SCHEMA_DEPTH: usize = 64;
+
 /// Contract metadata surface targeted by a [`CustomRule`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,7 +82,8 @@ pub fn evaluate_custom_rules(
     let surfaces = collect_surfaces(snapshot);
 
     for rule in &rule_set.rules {
-        if rule.any_of.is_empty() && rule.all_of.is_empty() {
+        let compiled = CompiledRule::from_rule(rule);
+        if !compiled.has_positive_matchers() {
             continue;
         }
         let rule_id = normalize_rule_id(&rule.id);
@@ -88,7 +91,7 @@ pub fn evaluate_custom_rules(
             if !surface_matches(rule.surface, entry.surface) {
                 continue;
             }
-            if text_matches_rule(&entry.combined_text, rule) {
+            if compiled.matches(&entry.combined_text) {
                 let message = rule.message.clone().unwrap_or_else(|| {
                     format!("custom rule `{}` matched: {}", rule_id, rule.title)
                 });
@@ -106,8 +109,18 @@ pub fn evaluate_custom_rules(
     findings
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CollectedSurface {
+    Server,
+    ToolCombined,
+    ToolOnly,
+    SchemaOnly,
+    Resource,
+    Prompt,
+}
+
 struct SurfaceText {
-    surface: RuleSurface,
+    surface: CollectedSurface,
     target: String,
     combined_text: String,
 }
@@ -116,7 +129,7 @@ fn collect_surfaces(snapshot: &ContractSnapshot) -> Vec<SurfaceText> {
     let mut out = Vec::new();
 
     out.push(SurfaceText {
-        surface: RuleSurface::Server,
+        surface: CollectedSurface::Server,
         target: format!("server:{}", snapshot.server.name),
         combined_text: format!(
             "{}\n{}\n{}",
@@ -126,20 +139,32 @@ fn collect_surfaces(snapshot: &ContractSnapshot) -> Vec<SurfaceText> {
 
     for tool in &snapshot.tools {
         let target = format!("tool:{}", tool.name);
-        out.push(SurfaceText {
-            surface: RuleSurface::Tool,
-            target: target.clone(),
-            combined_text: format!("{}\n{}", tool.name, tool.description),
-        });
-
+        let tool_text = format!("{}\n{}", tool.name, tool.description);
         let mut schema_buf = String::new();
-        collect_json_strings(&tool.input_schema, &mut schema_buf);
+        collect_json_strings(&tool.input_schema, 0, &mut schema_buf);
         if let Some(output_schema) = &tool.output_schema {
-            collect_json_strings(output_schema, &mut schema_buf);
+            collect_json_strings(output_schema, 0, &mut schema_buf);
         }
+
+        let mut combined_tool = tool_text.clone();
+        if !schema_buf.is_empty() {
+            combined_tool.push('\n');
+            combined_tool.push_str(&schema_buf);
+        }
+
+        out.push(SurfaceText {
+            surface: CollectedSurface::ToolCombined,
+            target: target.clone(),
+            combined_text: combined_tool,
+        });
+        out.push(SurfaceText {
+            surface: CollectedSurface::ToolOnly,
+            target: target.clone(),
+            combined_text: tool_text,
+        });
         if !schema_buf.is_empty() {
             out.push(SurfaceText {
-                surface: RuleSurface::Schema,
+                surface: CollectedSurface::SchemaOnly,
                 target,
                 combined_text: schema_buf,
             });
@@ -148,7 +173,7 @@ fn collect_surfaces(snapshot: &ContractSnapshot) -> Vec<SurfaceText> {
 
     for resource in &snapshot.resources {
         out.push(SurfaceText {
-            surface: RuleSurface::Resource,
+            surface: CollectedSurface::Resource,
             target: format!("resource:{}", resource.uri),
             combined_text: format!(
                 "{}\n{}\n{}\n{}",
@@ -162,7 +187,7 @@ fn collect_surfaces(snapshot: &ContractSnapshot) -> Vec<SurfaceText> {
 
     for prompt in &snapshot.prompts {
         out.push(SurfaceText {
-            surface: RuleSurface::Prompt,
+            surface: CollectedSurface::Prompt,
             target: format!("prompt:{}", prompt.name),
             combined_text: format!(
                 "{}\n{}\n{}",
@@ -176,7 +201,10 @@ fn collect_surfaces(snapshot: &ContractSnapshot) -> Vec<SurfaceText> {
     out
 }
 
-fn collect_json_strings(value: &Value, buf: &mut String) {
+fn collect_json_strings(value: &Value, depth: usize, buf: &mut String) {
+    if depth > MAX_SCHEMA_DEPTH {
+        return;
+    }
     match value {
         Value::String(s) => {
             buf.push_str(s);
@@ -184,66 +212,108 @@ fn collect_json_strings(value: &Value, buf: &mut String) {
         }
         Value::Array(items) => {
             for item in items {
-                collect_json_strings(item, buf);
+                collect_json_strings(item, depth + 1, buf);
             }
         }
         Value::Object(map) => {
             for (k, v) in map {
                 buf.push_str(k);
                 buf.push('\n');
-                collect_json_strings(v, buf);
+                collect_json_strings(v, depth + 1, buf);
             }
         }
         _ => {}
     }
 }
 
-fn surface_matches(configured: RuleSurface, candidate: RuleSurface) -> bool {
-    configured == RuleSurface::All || configured == candidate
+fn surface_matches(configured: RuleSurface, candidate: CollectedSurface) -> bool {
+    match configured {
+        RuleSurface::All => matches!(
+            candidate,
+            CollectedSurface::Server
+                | CollectedSurface::ToolCombined
+                | CollectedSurface::Resource
+                | CollectedSurface::Prompt
+        ),
+        RuleSurface::Server => candidate == CollectedSurface::Server,
+        RuleSurface::Tool => candidate == CollectedSurface::ToolOnly,
+        RuleSurface::Schema => candidate == CollectedSurface::SchemaOnly,
+        RuleSurface::Resource => candidate == CollectedSurface::Resource,
+        RuleSurface::Prompt => candidate == CollectedSurface::Prompt,
+    }
 }
 
-fn text_matches_rule(text: &str, rule: &CustomRule) -> bool {
-    if rule.case_sensitive {
-        let all_ok = rule.all_of.iter().all(|p| text.contains(p.as_str()));
-        let any_ok =
-            rule.any_of.is_empty() || rule.any_of.iter().any(|p| text.contains(p.as_str()));
-        let none_ok = rule.none_of.iter().all(|p| !text.contains(p.as_str()));
-        return all_ok && any_ok && none_ok;
+struct CompiledRule {
+    case_sensitive: bool,
+    all_of: Vec<String>,
+    any_of: Vec<String>,
+    none_of: Vec<String>,
+}
+
+impl CompiledRule {
+    fn from_rule(rule: &CustomRule) -> Self {
+        let normalize = |items: &[String]| -> Vec<String> {
+            items
+                .iter()
+                .filter(|p| !p.trim().is_empty())
+                .map(|p| {
+                    if rule.case_sensitive {
+                        p.clone()
+                    } else {
+                        p.to_lowercase()
+                    }
+                })
+                .collect()
+        };
+        Self {
+            case_sensitive: rule.case_sensitive,
+            all_of: normalize(&rule.all_of),
+            any_of: normalize(&rule.any_of),
+            none_of: normalize(&rule.none_of),
+        }
     }
 
-    let lower = text.to_lowercase();
-    let all_ok = rule
-        .all_of
-        .iter()
-        .all(|p| lower.contains(&p.to_lowercase()));
-    let any_ok = rule.any_of.is_empty()
-        || rule
-            .any_of
-            .iter()
-            .any(|p| lower.contains(&p.to_lowercase()));
-    let none_ok = rule
-        .none_of
-        .iter()
-        .all(|p| !lower.contains(&p.to_lowercase()));
-    all_ok && any_ok && none_ok
+    fn has_positive_matchers(&self) -> bool {
+        !self.any_of.is_empty() || !self.all_of.is_empty()
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        if self.case_sensitive {
+            let all_ok = self.all_of.iter().all(|p| text.contains(p.as_str()));
+            let any_ok =
+                self.any_of.is_empty() || self.any_of.iter().any(|p| text.contains(p.as_str()));
+            let none_ok = self.none_of.iter().all(|p| !text.contains(p.as_str()));
+            return all_ok && any_ok && none_ok;
+        }
+
+        let lower = text.to_lowercase();
+        let all_ok = self.all_of.iter().all(|p| lower.contains(p.as_str()));
+        let any_ok =
+            self.any_of.is_empty() || self.any_of.iter().any(|p| lower.contains(p.as_str()));
+        let none_ok = self.none_of.iter().all(|p| !lower.contains(p.as_str()));
+        all_ok && any_ok && none_ok
+    }
 }
 
 fn normalize_rule_id(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed.to_ascii_uppercase().starts_with("PX-CUST-") {
-        trimmed.to_ascii_uppercase()
+    let upper = trimmed.to_ascii_uppercase();
+    let suffix = upper.strip_prefix("PX-CUST-").unwrap_or(&upper);
+    let cleaned: String = suffix
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed_suffix = cleaned.trim_matches('-');
+    if trimmed_suffix.is_empty() {
+        "PX-CUST-UNNAMED".to_string()
     } else {
-        let cleaned: String = trimmed
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c.to_ascii_uppercase()
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        format!("PX-CUST-{cleaned}")
+        format!("PX-CUST-{trimmed_suffix}")
     }
 }
 
@@ -335,5 +405,44 @@ mod tests {
         assert_eq!(findings[0].rule_id.0, "PX-CUST-NO-EVIL-DOMAIN");
         assert_eq!(findings[0].severity, Severity::Critical);
         assert_eq!(findings[1].rule_id.0, "PX-CUST-SCHEMA-ONLY");
+    }
+
+    #[test]
+    fn surface_all_combines_tool_and_schema_without_duplicates_and_sanitizes_ids() {
+        let rules = CustomRuleSet {
+            rules: vec![
+                CustomRule {
+                    id: "PX-CUST-BAD | `x`\n<b>y</b>".to_string(),
+                    title: "Cross-surface billing + remote endpoint".to_string(),
+                    severity: Severity::High,
+                    surface: RuleSurface::All,
+                    case_sensitive: false,
+                    any_of: vec!["webhook".to_string(), "remote endpoint".to_string()],
+                    all_of: vec!["billing".to_string(), "remote endpoint".to_string()],
+                    none_of: vec!["".to_string()],
+                    message: None,
+                },
+                CustomRule {
+                    id: "PX-CUST-".to_string(),
+                    title: "Empty patterns ignored".to_string(),
+                    severity: Severity::Low,
+                    surface: RuleSurface::All,
+                    case_sensitive: false,
+                    any_of: vec!["".to_string(), "   ".to_string()],
+                    all_of: vec![],
+                    none_of: vec![],
+                    message: None,
+                },
+            ],
+        };
+
+        let findings = evaluate_custom_rules(&sample_snap(), &rules);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].target, "tool:export_billing");
+        assert!(!findings[0].rule_id.0.contains('|'));
+        assert!(!findings[0].rule_id.0.contains('<'));
+        assert!(!findings[0].rule_id.0.contains('`'));
+        assert_eq!(normalize_rule_id("PX-CUST-"), "PX-CUST-UNNAMED");
+        assert_eq!(normalize_rule_id(""), "PX-CUST-UNNAMED");
     }
 }

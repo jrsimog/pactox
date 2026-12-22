@@ -16,17 +16,18 @@ const STACK_TRACE_MARKERS: &[&str] = &[
 ];
 
 const HOST_PATH_MARKERS: &[&str] = &[
-    "/users/",
-    "/home/",
     "c:\\users\\",
     "/var/www/",
     "/etc/",
     "/private/var/",
 ];
 
+const AMBIGUOUS_HOST_PATH_MARKERS: &[&str] = &["/users/", "/home/"];
+
 /// Classified outcome of a single runtime conformance probe call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ProbeOutcome {
     /// Server rejected the call with a JSON-RPC error object.
     RejectedJsonRpc {
@@ -103,10 +104,28 @@ pub fn detect_error_leak(text: &str) -> Option<&'static str> {
     if STACK_TRACE_MARKERS.iter().any(|m| lower.contains(m)) {
         return Some("stack trace");
     }
-    if HOST_PATH_MARKERS.iter().any(|m| lower.contains(m)) {
+    if HOST_PATH_MARKERS.iter().any(|m| lower.contains(m)) || contains_non_url_host_path(&lower) {
         return Some("host filesystem path");
     }
     None
+}
+
+fn contains_non_url_host_path(lower: &str) -> bool {
+    for marker in AMBIGUOUS_HOST_PATH_MARKERS {
+        let mut start = 0;
+        while let Some(offset) = lower[start..].find(marker) {
+            let idx = start + offset;
+            let token_start = lower[..idx]
+                .rfind(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '(' | '[' | '{'))
+                .map_or(0, |pos| pos + 1);
+            let prefix = &lower[token_start..idx];
+            if !prefix.contains("http://") && !prefix.contains("https://") {
+                return true;
+            }
+            start = idx + marker.len();
+        }
+    }
+    false
 }
 
 /// Evaluates runtime probe outcomes, handshake metadata, output schemas, and error texts into `PX-CONF-*` findings.
@@ -247,18 +266,33 @@ pub fn evaluate_conformance(obs: &ConformanceObservation) -> Vec<Finding> {
 }
 
 fn validate_structured_output(output_schema: &Value, response_payload: &Value) -> Option<String> {
+    if response_payload
+        .get("isError")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return None;
+    }
+
     let Some(structured) = response_payload.get("structuredContent") else {
         return Some(
             "tool declares `outputSchema` but response omitted `structuredContent`".to_string(),
         );
     };
 
-    if let Some(expected_type) = output_schema.get("type").and_then(Value::as_str)
-        && !value_matches_json_type(structured, expected_type)
+    if let Some(expected_type) = output_schema.get("type") {
+        if !value_matches_schema_type(structured, expected_type) {
+            return Some(format!(
+                "`structuredContent` does not match declared `outputSchema.type` ({expected_type})"
+            ));
+        }
+    } else if (output_schema.get("properties").is_some() || output_schema.get("required").is_some())
+        && !structured.is_object()
     {
-        return Some(format!(
-            "`structuredContent` does not match declared `outputSchema.type` (`{expected_type}`)"
-        ));
+        return Some(
+            "`structuredContent` must be a JSON object to satisfy declared `outputSchema` properties"
+                .to_string(),
+        );
     }
 
     if let Some(obj) = structured.as_object() {
@@ -274,11 +308,11 @@ fn validate_structured_output(output_schema: &Value, response_payload: &Value) -
         if let Some(props) = output_schema.get("properties").and_then(Value::as_object) {
             for (key, prop_schema) in props {
                 if let Some(actual_val) = obj.get(key)
-                    && let Some(expected_type) = prop_schema.get("type").and_then(Value::as_str)
-                    && !value_matches_json_type(actual_val, expected_type)
+                    && let Some(expected_type) = prop_schema.get("type")
+                    && !value_matches_schema_type(actual_val, expected_type)
                 {
                     return Some(format!(
-                        "`structuredContent.{key}` does not match declared type `{expected_type}`"
+                        "`structuredContent.{key}` does not match declared type ({expected_type})"
                     ));
                 }
             }
@@ -288,13 +322,30 @@ fn validate_structured_output(output_schema: &Value, response_payload: &Value) -
     None
 }
 
+fn value_matches_schema_type(val: &Value, expected: &Value) -> bool {
+    match expected {
+        Value::String(s) => value_matches_json_type(val, s),
+        Value::Array(types) => types
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|t| value_matches_json_type(val, t)),
+        _ => true,
+    }
+}
+
 fn value_matches_json_type(val: &Value, expected: &str) -> bool {
     match expected {
         "object" => val.is_object(),
         "array" => val.is_array(),
         "string" => val.is_string(),
         "boolean" => val.is_boolean(),
-        "integer" => val.is_i64() || val.is_u64(),
+        "integer" => {
+            val.is_i64()
+                || val.is_u64()
+                || val
+                    .as_f64()
+                    .is_some_and(|f| f.is_finite() && f.fract() == 0.0)
+        }
         "number" => val.is_number(),
         "null" => val.is_null(),
         _ => true,
@@ -419,5 +470,53 @@ mod tests {
             Some("host filesystem path")
         );
         assert_eq!(detect_error_leak("missing required field `id`"), None);
+        assert_eq!(
+            detect_error_leak("HTTP 404 for GET https://api.example.com/v1/users/42"),
+            None
+        );
+        assert_eq!(
+            detect_error_leak("permission denied reading /Users/alice/secret.key"),
+            Some("host filesystem path")
+        );
+    }
+
+    #[test]
+    fn output_schema_handles_union_types_missing_type_and_is_error() {
+        let union_schema = json!({
+            "type": "object",
+            "properties": {
+                "note": {"type": ["string", "null"]},
+                "count": {"type": "integer"}
+            },
+            "required": ["note"]
+        });
+        assert!(
+            validate_structured_output(
+                &union_schema,
+                &json!({"structuredContent": {"note": null, "count": 2.0}})
+            )
+            .is_none()
+        );
+        assert!(
+            validate_structured_output(
+                &union_schema,
+                &json!({"structuredContent": {"note": 123}})
+            )
+            .is_some()
+        );
+        assert!(
+            validate_structured_output(
+                &json!({"properties": {"id": {"type": "string"}}, "required": ["id"]}),
+                &json!({"structuredContent": null})
+            )
+            .is_some()
+        );
+        assert!(
+            validate_structured_output(
+                &union_schema,
+                &json!({"isError": true, "content": [{"type": "text", "text": "failed"}]})
+            )
+            .is_none()
+        );
     }
 }

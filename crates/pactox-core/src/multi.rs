@@ -61,7 +61,13 @@ impl MultiServerReport {
     pub fn all_findings(&self) -> Vec<Finding> {
         let mut all = Vec::new();
         for server in &self.servers {
-            all.extend(server.findings.iter().cloned());
+            for finding in &server.findings {
+                let mut scoped = finding.clone();
+                if !scoped.target.starts_with(&format!("{}::", server.server_id)) {
+                    scoped.target = format!("{}::{}", server.server_id, scoped.target);
+                }
+                all.push(scoped);
+            }
         }
         all.extend(self.cross_server_findings.iter().cloned());
         all
@@ -234,7 +240,7 @@ pub fn render_multi_markdown(report: &MultiServerReport) -> String {
             &mut out,
             "| {} | `{}` | `{}` | {} |",
             f.severity,
-            f.rule_id,
+            sanitize_md_code(&f.rule_id.0),
             sanitize_md_code(&f.target),
             sanitize_md_text(&f.message)
         );

@@ -63,7 +63,7 @@ pub fn render_html(
     findings: &[Finding],
 ) -> String {
     let mut out = String::new();
-    let title = format!("pactox dashboard - {}", escape_html(server_name));
+    let title = format!("pactox dashboard - {server_name}");
     write_head(&mut out, &title);
 
     let _ = writeln!(&mut out, "<div class=\"wrap\">");
@@ -185,7 +185,7 @@ fn write_head(out: &mut String, title: &str) {
         out,
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
     );
-    let _ = writeln!(out, "<title>{title}</title>");
+    let _ = writeln!(out, "<title>{}</title>", escape_html(title));
     let _ = writeln!(out, "<style>{DASHBOARD_STYLE}</style></head><body>");
 }
 
@@ -311,5 +311,33 @@ mod tests {
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("PX-SEC-004"));
         assert!(html.contains("Top Tools by Token Cost"));
+    }
+
+    #[test]
+    fn multi_html_dashboard_renders_servers_and_escapes_names() {
+        use crate::multi::ServerAuditSummary;
+
+        let spec = find_rule("PX-SEC-005").unwrap();
+        let finding = Finding::from_spec(spec, "tool:shared", "shadowed across servers");
+        let report = MultiServerReport {
+            servers: vec![ServerAuditSummary {
+                server_id: "srv<a&b>".to_string(),
+                server_name: "Alpha<1>".to_string(),
+                tool_count: 2,
+                total_tokens: 150,
+                scorecard: compute_scorecard(&[]),
+                findings: vec![],
+            }],
+            cross_server_findings: vec![finding.clone()],
+            total_tools: 2,
+            total_tokens: 150,
+            overall_scorecard: compute_scorecard(&[finding]),
+        };
+
+        let html = render_multi_html(&report);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("srv&lt;a&amp;b&gt;"));
+        assert!(html.contains("Alpha&lt;1&gt;"));
+        assert!(html.contains("PX-SEC-005"));
     }
 }

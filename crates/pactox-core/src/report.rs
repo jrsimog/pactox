@@ -1,5 +1,6 @@
 //! Output renderers for terminal, sanitized Markdown, JSON, and SARIF 2.1.0.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use serde_json::{Value, json};
@@ -75,7 +76,7 @@ pub fn render_markdown(
             &mut out,
             "| {} | `{}` | `{}` | {} |",
             f.severity,
-            f.rule_id,
+            sanitize_md_code(&f.rule_id.0),
             sanitize_md_code(&f.target),
             sanitize_md_text(&f.message)
         );
@@ -95,7 +96,7 @@ pub fn render_sarif(findings: &[Finding], artifact_uri: &str) -> Result<String, 
         artifact_uri
     };
 
-    let rules: Vec<Value> = RULE_CATALOG
+    let mut rules: Vec<Value> = RULE_CATALOG
         .iter()
         .map(|spec| {
             json!({
@@ -111,6 +112,21 @@ pub fn render_sarif(findings: &[Finding], artifact_uri: &str) -> Result<String, 
             })
         })
         .collect();
+
+    let mut known_ids: BTreeSet<&str> = RULE_CATALOG.iter().map(|s| s.id).collect();
+    for f in findings {
+        if known_ids.insert(f.rule_id.0.as_str()) {
+            rules.push(json!({
+                "id": f.rule_id.0,
+                "name": f.rule_id.0,
+                "shortDescription": { "text": format!("Custom policy rule {}", f.rule_id.0) },
+                "defaultConfiguration": { "level": f.severity.sarif_level() },
+                "properties": {
+                    "tags": ["mcp", "custom", f.category.to_string()]
+                }
+            }));
+        }
+    }
 
     let results: Vec<Value> = findings
         .iter()
