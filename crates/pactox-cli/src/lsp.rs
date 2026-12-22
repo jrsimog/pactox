@@ -754,7 +754,10 @@ mod tests {
         assert!(diagnose_mcp_config(env_cfg).is_empty());
 
         let emoji_line = "⚠️ PX-SEC-004";
-        assert_eq!(rule_token_at_column(emoji_line, 3).as_deref(), Some("PX-SEC-004"));
+        assert_eq!(
+            rule_token_at_column(emoji_line, 3).as_deref(),
+            Some("PX-SEC-004")
+        );
         assert_eq!(rule_token_at_column(emoji_line, 50), None);
 
         let mut shutdown_then_req = Vec::new();
@@ -766,7 +769,10 @@ mod tests {
         ));
         shutdown_then_req.extend(encode_frame(&json!({"jsonrpc":"2.0","method":"exit"})));
         let mut out = Vec::new();
-        assert_eq!(serve_lsp(Cursor::new(shutdown_then_req), &mut out).unwrap(), 0);
+        assert_eq!(
+            serve_lsp(Cursor::new(shutdown_then_req), &mut out).unwrap(),
+            0
+        );
         let frames = decode_frames(&out);
         assert_eq!(frames[1]["error"]["code"], ERR_INVALID_REQUEST);
 

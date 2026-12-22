@@ -15,12 +15,7 @@ const STACK_TRACE_MARKERS: &[&str] = &[
     "nullpointerexception",
 ];
 
-const HOST_PATH_MARKERS: &[&str] = &[
-    "c:\\users\\",
-    "/var/www/",
-    "/etc/",
-    "/private/var/",
-];
+const HOST_PATH_MARKERS: &[&str] = &["c:\\users\\", "/var/www/", "/etc/", "/private/var/"];
 
 const AMBIGUOUS_HOST_PATH_MARKERS: &[&str] = &["/users/", "/home/"];
 
@@ -266,11 +261,7 @@ pub fn evaluate_conformance(obs: &ConformanceObservation) -> Vec<Finding> {
 }
 
 fn validate_structured_output(output_schema: &Value, response_payload: &Value) -> Option<String> {
-    if response_payload
-        .get("isError")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
+    if response_payload.get("isError").and_then(Value::as_bool) == Some(true) {
         return None;
     }
 
@@ -498,11 +489,8 @@ mod tests {
             .is_none()
         );
         assert!(
-            validate_structured_output(
-                &union_schema,
-                &json!({"structuredContent": {"note": 123}})
-            )
-            .is_some()
+            validate_structured_output(&union_schema, &json!({"structuredContent": {"note": 123}}))
+                .is_some()
         );
         assert!(
             validate_structured_output(

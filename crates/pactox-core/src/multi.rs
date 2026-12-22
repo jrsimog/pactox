@@ -63,7 +63,10 @@ impl MultiServerReport {
         for server in &self.servers {
             for finding in &server.findings {
                 let mut scoped = finding.clone();
-                if !scoped.target.starts_with(&format!("{}::", server.server_id)) {
+                if !scoped
+                    .target
+                    .starts_with(&format!("{}::", server.server_id))
+                {
                     scoped.target = format!("{}::{}", server.server_id, scoped.target);
                 }
                 all.push(scoped);

@@ -616,7 +616,10 @@ mod tests {
 
         let first = autofix_snapshot(&snap, Provider::default_profiles());
         assert_eq!(first.snapshot.tools.len(), 1);
-        assert_eq!(first.snapshot.tools[0].description, "Click here and  hello world");
+        assert_eq!(
+            first.snapshot.tools[0].description,
+            "Click here and  hello world"
+        );
         assert_eq!(
             first.snapshot.tools[0].input_schema["required"],
             json!(["id"])

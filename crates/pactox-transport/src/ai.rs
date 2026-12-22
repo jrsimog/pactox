@@ -339,8 +339,7 @@ fn build_provider_endpoint(
     })?;
     if url.scheme() == "http" && !api_key.is_empty() && !is_loopback_host(url.host_str()) {
         return Err(TransportError::InvalidConfig(
-            "refusing to send AI API key over plaintext http:// to a non-loopback host"
-                .to_string(),
+            "refusing to send AI API key over plaintext http:// to a non-loopback host".to_string(),
         ));
     }
 
@@ -415,25 +414,27 @@ fn extract_provider_text(provider: AiProvider, envelope: &Value) -> Result<Strin
             .and_then(|m| m.get("content"))
             .and_then(Value::as_str)
             .map(str::to_string),
-        AiProvider::Anthropic => envelope
-            .get("content")
-            .and_then(Value::as_array)
-            .and_then(|items| {
-                let parts: Vec<&str> = items
-                    .iter()
-                    .filter(|item| {
-                        item.get("type")
-                            .and_then(Value::as_str)
-                            .is_none_or(|ty| ty == "text")
-                    })
-                    .filter_map(|i| i.get("text").and_then(Value::as_str))
-                    .collect();
-                if parts.is_empty() {
-                    None
-                } else {
-                    Some(parts.join("\n"))
-                }
-            }),
+        AiProvider::Anthropic => {
+            envelope
+                .get("content")
+                .and_then(Value::as_array)
+                .and_then(|items| {
+                    let parts: Vec<&str> = items
+                        .iter()
+                        .filter(|item| {
+                            item.get("type")
+                                .and_then(Value::as_str)
+                                .is_none_or(|ty| ty == "text")
+                        })
+                        .filter_map(|i| i.get("text").and_then(Value::as_str))
+                        .collect();
+                    if parts.is_empty() {
+                        None
+                    } else {
+                        Some(parts.join("\n"))
+                    }
+                })
+        }
         AiProvider::Gemini => envelope
             .get("candidates")
             .and_then(Value::as_array)

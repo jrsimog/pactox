@@ -628,9 +628,7 @@ fn run(cli: Cli) -> Result<i32> {
                     ai_base_url.as_deref(),
                     timeout_secs,
                 )?;
-                let ai_target = if use_baseline_mode
-                    && let Some(base_snap) = &base
-                {
+                let ai_target = if use_baseline_mode && let Some(base_snap) = &base {
                     filter_changed_tools_for_ai(&head, base_snap)
                 } else {
                     head.clone()
