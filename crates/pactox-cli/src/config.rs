@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use pactox_core::{Provider, Severity};
+use pactox_core::{CustomRuleSet, Provider, Severity};
 use serde::Deserialize;
 
 pub(crate) const STARTER_CONFIG: &str = r#"lockfile = "mcp.lock.json"
@@ -124,6 +124,8 @@ pub struct SecurityConfig {
     pub annotation_audit: bool,
     /// Enable textual prompt injection and tool poisoning scanning.
     pub prompt_injection_scan: bool,
+    /// Optional path to a custom declarative rules TOML file (`[[rules]]`).
+    pub rules_file: Option<String>,
     /// Minimum severity that causes CI failure for security and annotation findings.
     pub fail_on: Severity,
 }
@@ -135,6 +137,7 @@ impl Default for SecurityConfig {
             ansi_scan: true,
             annotation_audit: true,
             prompt_injection_scan: true,
+            rules_file: None,
             fail_on: Severity::High,
         }
     }
@@ -207,6 +210,16 @@ pub fn load_config(explicit: Option<&Path>) -> Result<PactoxConfig> {
     let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     let parsed: PactoxConfig = toml::from_str(trimmed)
         .with_context(|| format!("invalid TOML configuration in {}", path.display()))?;
+    Ok(parsed)
+}
+
+/// Loads user-defined declarative custom rules from a TOML file (`[[rules]]`).
+pub fn load_custom_rules(path: &Path) -> Result<CustomRuleSet> {
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let parsed: CustomRuleSet = toml::from_str(trimmed)
+        .with_context(|| format!("invalid custom rules TOML in {}", path.display()))?;
     Ok(parsed)
 }
 

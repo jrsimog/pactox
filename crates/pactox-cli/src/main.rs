@@ -3,6 +3,7 @@
 mod config;
 mod demo;
 mod exit_codes;
+mod lsp;
 mod mcp_config;
 mod mcp_server;
 mod source;
@@ -11,19 +12,23 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use pactox_core::{
     DiffOptions, Finding, NamedSnapshot, Provider, SecurityOptions, Severity, TokenBudget,
-    audit_multi_server, check_compatibility, compute_scorecard, diff_snapshots_with_options,
-    evaluate_budget, find_rule, render_diff_json, render_json, render_markdown, render_multi_json,
-    render_multi_markdown, render_multi_terminal, render_sarif, render_terminal,
+    audit_multi_server, autofix_snapshot, check_compatibility, compute_scorecard,
+    diff_snapshots_with_options, evaluate_budget, evaluate_custom_rules, find_rule,
+    render_diff_json, render_html, render_json, render_markdown, render_multi_html,
+    render_multi_json, render_multi_markdown, render_multi_terminal, render_sarif, render_terminal,
     scan_security_with_options,
 };
-use pactox_transport::{SmokeOptions, select_safe_smoke_tools};
+use pactox_transport::{
+    AiAuditConfig, AiProvider, SmokeOptions, run_ai_audit, select_safe_smoke_tools,
+};
 
-use crate::config::load_config;
+use crate::config::{load_config, load_custom_rules};
 use crate::demo::run_demo_audit;
 use crate::exit_codes::ExitPolicy;
 use crate::mcp_config::load_mcp_config;
@@ -172,53 +177,7 @@ enum Commands {
         format: OutputFormat,
     },
     /// Run the full all-in-one audit: diff, compat, token budget, security, and scorecard.
-    Check {
-        /// Head contract snapshot JSON file.
-        #[arg(long)]
-        input: Option<PathBuf>,
-        /// Command string to capture the head contract live over `stdio`.
-        #[arg(long)]
-        stdio: Option<String>,
-        /// Streamable HTTP or legacy SSE MCP endpoint URL.
-        #[arg(long)]
-        http: Option<String>,
-        /// Optional HTTP header in `Name: Value` format (repeatable).
-        #[arg(short = 'H', long = "header")]
-        headers: Vec<String>,
-        /// Per-request timeout in seconds for live capture.
-        #[arg(long)]
-        timeout: Option<u64>,
-        /// Optional baseline contract snapshot JSON file for diff and delta checks.
-        #[arg(long)]
-        baseline: Option<PathBuf>,
-        /// Optional path to a `.pactox.toml` configuration file.
-        #[arg(long)]
-        config: Option<PathBuf>,
-        /// Comma-separated compatibility profiles overriding `.pactox.toml`.
-        #[arg(long, value_delimiter = ',')]
-        providers: Option<Vec<Provider>>,
-        /// Maximum allowed total catalog tokens overriding `.pactox.toml`.
-        #[arg(long)]
-        max_tokens: Option<usize>,
-        /// Maximum allowed token delta against baseline overriding `.pactox.toml`.
-        #[arg(long)]
-        max_delta: Option<isize>,
-        /// Minimum severity for security and annotation findings to fail CI.
-        #[arg(long)]
-        fail_on: Option<Severity>,
-        /// Suppress compatibility and security findings already present in baseline.
-        #[arg(long)]
-        baseline_mode: bool,
-        /// Optional path to additionally write a SARIF 2.1.0 report in the same pass.
-        #[arg(long)]
-        sarif_out: Option<PathBuf>,
-        /// Optional path to additionally write a Markdown summary in the same pass.
-        #[arg(long)]
-        markdown_out: Option<PathBuf>,
-        /// Output format written to stdout.
-        #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
-        format: OutputFormat,
-    },
+    Check(Box<CheckArgs>),
     /// Audit every enabled MCP server declared in a client config file and detect tool shadowing.
     Scan {
         /// Path to an MCP client JSON config (`.mcp.json`, `claude_desktop_config.json`, `.cursor/mcp.json`, `.vscode/mcp.json`).
@@ -236,15 +195,42 @@ enum Commands {
         /// Minimum severity for security and annotation findings to fail CI.
         #[arg(long)]
         fail_on: Option<Severity>,
+        /// Optional path to a custom declarative rules TOML file (`[[rules]]`).
+        #[arg(long)]
+        rules: Option<PathBuf>,
         /// Optional path to additionally write a SARIF 2.1.0 report in the same pass.
         #[arg(long)]
         sarif_out: Option<PathBuf>,
         /// Optional path to additionally write a Markdown summary in the same pass.
         #[arg(long)]
         markdown_out: Option<PathBuf>,
+        /// Optional path to additionally write an offline interactive HTML dashboard.
+        #[arg(long)]
+        html_out: Option<PathBuf>,
         /// Output format written to stdout.
         #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
         format: OutputFormat,
+    },
+    /// Apply safe deterministic autofixes to an MCP contract snapshot JSON file.
+    Fix {
+        /// Contract snapshot JSON file to repair.
+        #[arg(long)]
+        input: PathBuf,
+        /// Optional output path for the repaired canonical snapshot JSON.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Rewrite `--input` in place when repairs are applied.
+        #[arg(long)]
+        write: bool,
+        /// Preview planned repairs without writing files.
+        #[arg(long)]
+        dry_run: bool,
+        /// Comma-separated compatibility profiles guiding schema fixes.
+        #[arg(long, value_delimiter = ',')]
+        providers: Option<Vec<Provider>>,
+        /// Optional path to a `.pactox.toml` configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
     /// List or execute safe read-only smoke tests against an MCP server.
     Smoke {
@@ -278,6 +264,8 @@ enum Commands {
     },
     /// Run a read-only MCP `stdio` server exposing `pactox` audit tools.
     Mcp,
+    /// Run a Language Server Protocol (`stdio`) server for IDE diagnostics, hover, and quick-fixes.
+    Lsp,
     /// Run a zero-configuration offline demonstration scorecard in under one second.
     Demo {
         /// Output format written to stdout.
@@ -291,12 +279,80 @@ enum Commands {
     },
 }
 
+#[derive(Debug, Args)]
+struct CheckArgs {
+    /// Head contract snapshot JSON file.
+    #[arg(long)]
+    input: Option<PathBuf>,
+    /// Command string to capture the head contract live over `stdio`.
+    #[arg(long)]
+    stdio: Option<String>,
+    /// Streamable HTTP or legacy SSE MCP endpoint URL.
+    #[arg(long)]
+    http: Option<String>,
+    /// Optional HTTP header in `Name: Value` format (repeatable).
+    #[arg(short = 'H', long = "header")]
+    headers: Vec<String>,
+    /// Per-request timeout in seconds for live capture.
+    #[arg(long)]
+    timeout: Option<u64>,
+    /// Optional baseline contract snapshot JSON file for diff and delta checks.
+    #[arg(long)]
+    baseline: Option<PathBuf>,
+    /// Optional path to a `.pactox.toml` configuration file.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Comma-separated compatibility profiles overriding `.pactox.toml`.
+    #[arg(long, value_delimiter = ',')]
+    providers: Option<Vec<Provider>>,
+    /// Maximum allowed total catalog tokens overriding `.pactox.toml`.
+    #[arg(long)]
+    max_tokens: Option<usize>,
+    /// Maximum allowed token delta against baseline overriding `.pactox.toml`.
+    #[arg(long)]
+    max_delta: Option<isize>,
+    /// Minimum severity for security and annotation findings to fail CI.
+    #[arg(long)]
+    fail_on: Option<Severity>,
+    /// Suppress compatibility and security findings already present in baseline.
+    #[arg(long)]
+    baseline_mode: bool,
+    /// Optional path to a custom declarative rules TOML file (`[[rules]]`).
+    #[arg(long)]
+    rules: Option<PathBuf>,
+    /// Optional path to additionally write a SARIF 2.1.0 report in the same pass.
+    #[arg(long)]
+    sarif_out: Option<PathBuf>,
+    /// Optional path to additionally write a Markdown summary in the same pass.
+    #[arg(long)]
+    markdown_out: Option<PathBuf>,
+    /// Optional path to additionally write an offline interactive HTML dashboard.
+    #[arg(long)]
+    html_out: Option<PathBuf>,
+    /// Enable opt-in BYOK semantic AI audit (`PX-AI-001`, `PX-AI-002`).
+    #[arg(long)]
+    ai_audit: bool,
+    /// BYOK AI provider (`openai`, `anthropic`, `gemini`, `openai-compatible`).
+    #[arg(long, default_value = "openai")]
+    ai_provider: String,
+    /// Optional model override for `--ai-audit`.
+    #[arg(long)]
+    ai_model: Option<String>,
+    /// Optional base URL override for `--ai-audit` (for example Ollama).
+    #[arg(long)]
+    ai_base_url: Option<String>,
+    /// Output format written to stdout.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
+    format: OutputFormat,
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum OutputFormat {
     Terminal,
     Markdown,
     Json,
     Sarif,
+    Html,
 }
 
 fn main() -> ExitCode {
@@ -477,23 +533,30 @@ fn run(cli: Cli) -> Result<i32> {
             };
             Ok(exit_codes::exit_code_for_findings(&findings, &policy))
         }
-        Commands::Check {
-            input,
-            stdio,
-            http,
-            headers,
-            timeout,
-            baseline,
-            config,
-            providers,
-            max_tokens,
-            max_delta,
-            fail_on,
-            baseline_mode,
-            sarif_out,
-            markdown_out,
-            format,
-        } => {
+        Commands::Check(boxed) => {
+            let CheckArgs {
+                input,
+                stdio,
+                http,
+                headers,
+                timeout,
+                baseline,
+                config,
+                providers,
+                max_tokens,
+                max_delta,
+                fail_on,
+                baseline_mode,
+                rules,
+                sarif_out,
+                markdown_out,
+                html_out,
+                ai_audit,
+                ai_provider,
+                ai_model,
+                ai_base_url,
+                format,
+            } = *boxed;
             let cfg = load_config(config.as_deref())?;
             let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
             let (head, timing) = resolve_snapshot(
@@ -524,6 +587,11 @@ fn run(cli: Cli) -> Result<i32> {
                 warn_per_tool: cfg.tokens.warn_per_tool,
             };
             let use_baseline_mode = baseline_mode || cfg.diff.baseline_mode;
+            let custom_rules_path = rules.or_else(|| cfg.security.rules_file.map(PathBuf::from));
+            let custom_rule_set = match &custom_rules_path {
+                Some(path) => Some(load_custom_rules(path)?),
+                None => None,
+            };
 
             let mut findings = Vec::new();
             if let Some(base_snap) = &base {
@@ -533,20 +601,36 @@ fn run(cli: Cli) -> Result<i32> {
 
             let mut static_findings = check_compatibility(&head, &active_providers);
             static_findings.extend(scan_security_with_options(&head, &sec_opts));
+            if let Some(rule_set) = &custom_rule_set {
+                static_findings.extend(evaluate_custom_rules(&head, rule_set));
+            }
 
             if use_baseline_mode && let Some(base_snap) = &base {
-                let existing: BTreeSet<(String, String, String)> =
-                    check_compatibility(base_snap, &active_providers)
-                        .into_iter()
-                        .chain(scan_security_with_options(base_snap, &sec_opts))
-                        .map(|f| (f.rule_id.0, f.target, f.message))
-                        .collect();
+                let mut base_static = check_compatibility(base_snap, &active_providers);
+                base_static.extend(scan_security_with_options(base_snap, &sec_opts));
+                if let Some(rule_set) = &custom_rule_set {
+                    base_static.extend(evaluate_custom_rules(base_snap, rule_set));
+                }
+                let existing: BTreeSet<(String, String, String)> = base_static
+                    .into_iter()
+                    .map(|f| (f.rule_id.0, f.target, f.message))
+                    .collect();
                 static_findings.retain(|f| {
                     !existing.contains(&(f.rule_id.0.clone(), f.target.clone(), f.message.clone()))
                 });
             }
 
             findings.extend(static_findings);
+            if ai_audit {
+                let ai_cfg = resolve_ai_config(
+                    &ai_provider,
+                    ai_model.as_deref(),
+                    ai_base_url.as_deref(),
+                    timeout_secs,
+                )?;
+                findings.extend(run_ai_audit(&head, &ai_cfg)?);
+            }
+
             let tokens = evaluate_budget(&head, base.as_ref(), &budget);
             findings.extend(tokens.findings.clone());
 
@@ -563,6 +647,10 @@ fn run(cli: Cli) -> Result<i32> {
             if let Some(md_path) = markdown_out {
                 let md_payload = render_markdown(&head.server.name, scorecard, &tokens, &findings);
                 write_report_file(&md_path, &md_payload)?;
+            }
+            if let Some(html_path) = html_out {
+                let html_payload = render_html(&head.server.name, scorecard, &tokens, &findings);
+                write_report_file(&html_path, &html_payload)?;
             }
 
             let rendered = render_output(
@@ -596,8 +684,10 @@ fn run(cli: Cli) -> Result<i32> {
             config,
             providers,
             fail_on,
+            rules,
             sarif_out,
             markdown_out,
+            html_out,
             format,
         } => {
             let cfg = load_config(config.as_deref())?;
@@ -627,7 +717,21 @@ fn run(cli: Cli) -> Result<i32> {
                 max_delta: cfg.tokens.max_delta,
                 warn_per_tool: cfg.tokens.warn_per_tool,
             };
-            let report = audit_multi_server(&snapshots, &active_providers, &budget, &sec_opts);
+            let custom_rules_path = rules.or_else(|| cfg.security.rules_file.map(PathBuf::from));
+            let custom_rule_set = match &custom_rules_path {
+                Some(path) => Some(load_custom_rules(path)?),
+                None => None,
+            };
+            let mut report = audit_multi_server(&snapshots, &active_providers, &budget, &sec_opts);
+            if let Some(rule_set) = &custom_rule_set {
+                for (summary, named) in report.servers.iter_mut().zip(&snapshots) {
+                    summary
+                        .findings
+                        .extend(evaluate_custom_rules(&named.snapshot, rule_set));
+                    summary.scorecard = compute_scorecard(&summary.findings);
+                }
+                report.overall_scorecard = compute_scorecard(&report.all_findings());
+            }
             let all_findings = report.all_findings();
             let artifact_uri = normalize_sarif_uri(&mcp_config);
 
@@ -639,12 +743,17 @@ fn run(cli: Cli) -> Result<i32> {
                 let md_payload = render_multi_markdown(&report);
                 write_report_file(&md_path, &md_payload)?;
             }
+            if let Some(html_path) = html_out {
+                let html_payload = render_multi_html(&report);
+                write_report_file(&html_path, &html_payload)?;
+            }
 
             let rendered = match format {
                 OutputFormat::Terminal => render_multi_terminal(&report),
                 OutputFormat::Markdown => render_multi_markdown(&report),
                 OutputFormat::Json => render_multi_json(&report)?,
                 OutputFormat::Sarif => render_sarif(&all_findings, &artifact_uri)?,
+                OutputFormat::Html => render_multi_html(&report),
             };
             print!("{rendered}");
 
@@ -654,6 +763,54 @@ fn run(cli: Cli) -> Result<i32> {
                 security_fail_on: fail_on.unwrap_or(cfg.security.fail_on),
             };
             Ok(exit_codes::exit_code_for_findings(&all_findings, &policy))
+        }
+        Commands::Fix {
+            input,
+            output,
+            write,
+            dry_run,
+            providers,
+            config,
+        } => {
+            if write && output.is_some() {
+                bail!("pass either --write or --output, not both");
+            }
+            let cfg = load_config(config.as_deref())?;
+            let snap = load_snapshot(&input)?;
+            let active_providers = providers.unwrap_or(cfg.compat.providers);
+            let report = autofix_snapshot(&snap, &active_providers);
+            let encoded = serde_json::to_string_pretty(&report.snapshot)?;
+
+            if dry_run {
+                println!(
+                    "Dry run: {} fix(es) would be applied to {}",
+                    report.fixes.len(),
+                    input.display()
+                );
+                for fix in &report.fixes {
+                    println!("  [{}] ({}) - {}", fix.rule_id, fix.target, fix.description);
+                }
+                return Ok(exit_codes::EXIT_OK);
+            }
+
+            if let Some(dest) = output {
+                write_report_file(&dest, &encoded)?;
+                println!(
+                    "Applied {} fix(es) and wrote {}",
+                    report.fixes.len(),
+                    dest.display()
+                );
+            } else if write {
+                write_report_file(&input, &encoded)?;
+                println!(
+                    "Applied {} fix(es) in place to {}",
+                    report.fixes.len(),
+                    input.display()
+                );
+            } else {
+                println!("{encoded}");
+            }
+            Ok(exit_codes::EXIT_OK)
         }
         Commands::Smoke {
             input,
@@ -735,6 +892,10 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Commands::Mcp => {
             mcp_server::run_stdio_server()?;
+            Ok(exit_codes::EXIT_OK)
+        }
+        Commands::Lsp => {
+            lsp::run_lsp_server()?;
             Ok(exit_codes::EXIT_OK)
         }
         Commands::Demo { format } => {
@@ -847,6 +1008,41 @@ fn normalize_sarif_uri(path: &Path) -> String {
     }
 }
 
+fn resolve_ai_config(
+    raw_provider: &str,
+    model_override: Option<&str>,
+    base_url_override: Option<&str>,
+    timeout_secs: u64,
+) -> Result<AiAuditConfig> {
+    let provider: AiProvider = raw_provider.parse()?;
+    let api_key = std::env::var("PACTOX_AI_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var(provider.api_key_env_var())
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .unwrap_or_default();
+    if api_key.is_empty() && provider != AiProvider::OpenAiCompatible {
+        bail!(
+            "--ai-audit requires PACTOX_AI_API_KEY or {} for provider `{provider}`",
+            provider.api_key_env_var()
+        );
+    }
+    Ok(AiAuditConfig {
+        provider,
+        api_key,
+        model: model_override
+            .unwrap_or_else(|| provider.default_model())
+            .to_string(),
+        base_url: base_url_override
+            .unwrap_or_else(|| provider.default_base_url())
+            .to_string(),
+        timeout: Duration::from_secs(timeout_secs),
+    })
+}
+
 fn render_output(
     format: OutputFormat,
     server_name: &str,
@@ -860,6 +1056,7 @@ fn render_output(
         OutputFormat::Markdown => Ok(render_markdown(server_name, scorecard, tokens, findings)),
         OutputFormat::Json => Ok(render_json(scorecard, tokens, findings)?),
         OutputFormat::Sarif => Ok(render_sarif(findings, artifact_uri)?),
+        OutputFormat::Html => Ok(render_html(server_name, scorecard, tokens, findings)),
     }
 }
 
