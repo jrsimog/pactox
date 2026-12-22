@@ -1,6 +1,6 @@
 //! Read-only MCP `stdio` server exposing `pactox` contract audit tools.
 
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 
 use anyhow::Result;
 use pactox_core::{
@@ -10,8 +10,16 @@ use pactox_core::{
 };
 use serde_json::{Value, json};
 
-const MAX_LINE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PROVIDERS_ARG: usize = 32;
 const PROTOCOL_VERSION: &str = "2026-07-28";
+const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
 const ERR_PARSE: i64 = -32700;
 const ERR_INVALID_REQUEST: i64 = -32600;
 const ERR_METHOD_NOT_FOUND: i64 = -32601;
@@ -24,21 +32,71 @@ pub(crate) fn run_stdio_server() -> Result<()> {
     serve(stdin.lock(), stdout.lock())
 }
 
-pub(crate) fn serve<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> Result<()> {
-    let mut line = String::new();
+enum LineRead {
+    Eof,
+    TooLarge,
+    Line(Vec<u8>),
+}
+
+fn read_bounded_line_bytes<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<LineRead> {
+    let mut out = Vec::new();
+    let mut too_large = false;
     loop {
-        line.clear();
-        let read = Read::by_ref(&mut reader)
-            .take(MAX_LINE_BYTES + 1)
-            .read_line(&mut line)?;
-        if read == 0 {
-            break;
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            if too_large {
+                return Ok(LineRead::TooLarge);
+            }
+            if out.is_empty() {
+                return Ok(LineRead::Eof);
+            }
+            return Ok(LineRead::Line(out));
         }
-        if read as u64 > MAX_LINE_BYTES {
-            let err = rpc_error(Value::Null, ERR_INVALID_REQUEST, "request frame too large");
+        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if !too_large {
+                if out.len().saturating_add(take) > max_bytes {
+                    too_large = true;
+                } else {
+                    out.extend_from_slice(&buf[..take]);
+                }
+            }
+            reader.consume(take);
+            return Ok(if too_large {
+                LineRead::TooLarge
+            } else {
+                LineRead::Line(out)
+            });
+        }
+        let len = buf.len();
+        if !too_large {
+            if out.len().saturating_add(len) > max_bytes {
+                too_large = true;
+                out.clear();
+            } else {
+                out.extend_from_slice(buf);
+            }
+        }
+        reader.consume(len);
+    }
+}
+
+pub(crate) fn serve<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> Result<()> {
+    loop {
+        let raw = match read_bounded_line_bytes(&mut reader, MAX_LINE_BYTES)? {
+            LineRead::Eof => break,
+            LineRead::TooLarge => {
+                let err = rpc_error(Value::Null, ERR_INVALID_REQUEST, "request frame too large");
+                write_json_line(&mut writer, &err)?;
+                continue;
+            }
+            LineRead::Line(bytes) => bytes,
+        };
+        let Ok(line) = std::str::from_utf8(&raw) else {
+            let err = rpc_error(Value::Null, ERR_PARSE, "request frame is not valid UTF-8");
             write_json_line(&mut writer, &err)?;
             continue;
-        }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -74,28 +132,35 @@ fn handle_message(msg: &Value) -> Option<Value> {
             "request must be a JSON object",
         ));
     };
-    let id = obj.get("id")?.clone();
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
+        let id = obj.get("id").cloned().unwrap_or(Value::Null);
         return Some(rpc_error(
             id,
             ERR_INVALID_REQUEST,
             "missing string `method` field",
         ));
     };
+    let id = obj.get("id")?.clone();
     let params = obj.get("params").unwrap_or(&Value::Null);
 
     match method {
-        "initialize" => Some(rpc_result(
-            id,
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": { "tools": {} },
-                "serverInfo": {
-                    "name": "pactox",
-                    "version": env!("CARGO_PKG_VERSION")
-                }
-            }),
-        )),
+        "initialize" => {
+            let requested = params.get("protocolVersion").and_then(Value::as_str);
+            let negotiated = requested
+                .filter(|v| SUPPORTED_PROTOCOL_VERSIONS.contains(v))
+                .unwrap_or(PROTOCOL_VERSION);
+            Some(rpc_result(
+                id,
+                json!({
+                    "protocolVersion": negotiated,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": {
+                        "name": "pactox",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }),
+            ))
+        }
         "ping" => Some(rpc_result(id, json!({}))),
         "resources/list" => Some(rpc_result(id, json!({ "resources": [] }))),
         "prompts/list" => Some(rpc_result(id, json!({ "prompts": [] }))),
@@ -224,7 +289,7 @@ fn handle_tool_call(id: Value, params: &Value) -> Value {
         "explain_rule" => tool_explain_rule(id, args),
         _ => rpc_error(
             id,
-            ERR_METHOD_NOT_FOUND,
+            ERR_INVALID_PARAMS,
             format!("unknown tool `{tool_name}`"),
         ),
     }
@@ -414,6 +479,14 @@ fn parse_optional_providers(args: &Value) -> Result<Vec<Provider>, String> {
     let Some(items) = val.as_array() else {
         return Err("parameter `providers` must be an array of strings".to_string());
     };
+    if items.is_empty() {
+        return Ok(Provider::default_profiles().to_vec());
+    }
+    if items.len() > MAX_PROVIDERS_ARG {
+        return Err(format!(
+            "parameter `providers` exceeds maximum of {MAX_PROVIDERS_ARG} entries"
+        ));
+    }
     let mut providers = Vec::with_capacity(items.len());
     for item in items {
         let Some(name) = item.as_str() else {
@@ -422,7 +495,9 @@ fn parse_optional_providers(args: &Value) -> Result<Vec<Provider>, String> {
         let parsed: Provider = name
             .parse()
             .map_err(|_| format!("unknown provider profile `{name}`"))?;
-        providers.push(parsed);
+        if !providers.contains(&parsed) {
+            providers.push(parsed);
+        }
     }
     Ok(providers)
 }
@@ -514,9 +589,30 @@ mod tests {
                 .unwrap()
                 .contains("PX-SEC-004")
         );
-        assert_eq!(responses[3]["error"]["code"], ERR_METHOD_NOT_FOUND);
+        assert_eq!(responses[3]["error"]["code"], ERR_INVALID_PARAMS);
         assert_eq!(responses[4]["error"]["code"], ERR_INVALID_PARAMS);
         assert_eq!(responses[5]["error"]["code"], ERR_METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn negotiates_protocol_version_rejects_empty_object_and_drains_oversized_lines() {
+        let responses = run_lines(&[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
+            json!({}),
+        ]);
+        assert_eq!(responses.len(), 2);
+        assert_eq!(responses[0]["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(responses[1]["error"]["code"], ERR_INVALID_REQUEST);
+
+        let mut reader = Cursor::new(b"1234567890\n{\"ok\":true}\n");
+        assert!(matches!(
+            read_bounded_line_bytes(&mut reader, 4).unwrap(),
+            LineRead::TooLarge
+        ));
+        match read_bounded_line_bytes(&mut reader, 64).unwrap() {
+            LineRead::Line(bytes) => assert_eq!(bytes, b"{\"ok\":true}\n"),
+            _ => panic!("expected next line intact after oversized line drain"),
+        }
     }
 
     #[test]

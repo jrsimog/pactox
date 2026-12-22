@@ -52,7 +52,7 @@ jobs:
   pactox:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run pactox
         uses: jrsimog/pactox@v0.3.0
@@ -62,7 +62,7 @@ jobs:
 
       - name: Upload SARIF to Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: pactox.sarif
 "#;
@@ -628,7 +628,16 @@ fn run(cli: Cli) -> Result<i32> {
                     ai_base_url.as_deref(),
                     timeout_secs,
                 )?;
-                findings.extend(run_ai_audit(&head, &ai_cfg)?);
+                let ai_target = if use_baseline_mode
+                    && let Some(base_snap) = &base
+                {
+                    filter_changed_tools_for_ai(&head, base_snap)
+                } else {
+                    head.clone()
+                };
+                if !ai_target.tools.is_empty() {
+                    findings.extend(run_ai_audit(&ai_target, &ai_cfg)?);
+                }
             }
 
             let tokens = evaluate_budget(&head, base.as_ref(), &budget);
@@ -697,13 +706,28 @@ fn run(cli: Cli) -> Result<i32> {
                 bail!("no enabled MCP servers found in {}", mcp_config.display());
             }
             let mut snapshots = Vec::with_capacity(entries.len());
+            let mut failed_captures: Vec<(String, String)> = Vec::new();
             for entry in &entries {
-                let snapshot = capture_configured_server(entry, timeout_secs)
-                    .with_context(|| format!("failed to capture server `{}`", entry.id))?;
-                snapshots.push(NamedSnapshot {
-                    server_id: entry.id.clone(),
-                    snapshot,
-                });
+                match capture_configured_server(entry, timeout_secs) {
+                    Ok(snapshot) => snapshots.push(NamedSnapshot {
+                        server_id: entry.id.clone(),
+                        snapshot,
+                    }),
+                    Err(err) => {
+                        failed_captures.push((entry.id.clone(), format!("{err:#}")));
+                    }
+                }
+            }
+            if snapshots.is_empty() {
+                let summary = failed_captures
+                    .iter()
+                    .map(|(id, msg)| format!("`{id}`: {msg}"))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                bail!("failed to capture all configured MCP servers: {summary}");
+            }
+            for (id, msg) in &failed_captures {
+                eprintln!("warning: failed to capture server `{id}`: {msg}");
             }
             let active_providers = providers.unwrap_or(cfg.compat.providers);
             let sec_opts = SecurityOptions {
@@ -757,6 +781,9 @@ fn run(cli: Cli) -> Result<i32> {
             };
             print!("{rendered}");
 
+            if !failed_captures.is_empty() {
+                return Ok(exit_codes::EXIT_RUNTIME);
+            }
             let policy = ExitPolicy {
                 fail_on_breaking: cfg.diff.fail_on_breaking,
                 compat_fail_on_warning: cfg.compat.fail_on_warning,
@@ -779,7 +806,7 @@ fn run(cli: Cli) -> Result<i32> {
             let snap = load_snapshot(&input)?;
             let active_providers = providers.unwrap_or(cfg.compat.providers);
             let report = autofix_snapshot(&snap, &active_providers);
-            let encoded = serde_json::to_string_pretty(&report.snapshot)?;
+            let encoded = format!("{}\n", serde_json::to_string_pretty(&report.snapshot)?);
 
             if dry_run {
                 println!(
@@ -794,21 +821,25 @@ fn run(cli: Cli) -> Result<i32> {
             }
 
             if let Some(dest) = output {
-                write_report_file(&dest, &encoded)?;
+                write_report_file_atomic(&dest, &encoded)?;
                 println!(
                     "Applied {} fix(es) and wrote {}",
                     report.fixes.len(),
                     dest.display()
                 );
             } else if write {
-                write_report_file(&input, &encoded)?;
-                println!(
-                    "Applied {} fix(es) in place to {}",
-                    report.fixes.len(),
-                    input.display()
-                );
+                if report.fixes.is_empty() {
+                    println!("No fixes needed for {}", input.display());
+                } else {
+                    write_report_file_atomic(&input, &encoded)?;
+                    println!(
+                        "Applied {} fix(es) in place to {}",
+                        report.fixes.len(),
+                        input.display()
+                    );
+                }
             } else {
-                println!("{encoded}");
+                print!("{encoded}");
             }
             Ok(exit_codes::EXIT_OK)
         }
@@ -823,6 +854,12 @@ fn run(cli: Cli) -> Result<i32> {
             config,
             format,
         } => {
+            if !matches!(format, OutputFormat::Terminal | OutputFormat::Json) {
+                if execute {
+                    bail!("`smoke --execute` supports --format terminal or --format json");
+                }
+                bail!("`smoke` supports --format terminal or --format json");
+            }
             let cfg = load_config(config.as_deref())?;
             let timeout_secs = timeout.unwrap_or(cfg.smoke.timeout_seconds);
             if execute {
@@ -894,10 +931,7 @@ fn run(cli: Cli) -> Result<i32> {
             mcp_server::run_stdio_server()?;
             Ok(exit_codes::EXIT_OK)
         }
-        Commands::Lsp => {
-            lsp::run_lsp_server()?;
-            Ok(exit_codes::EXIT_OK)
-        }
+        Commands::Lsp => lsp::run_lsp_server(),
         Commands::Demo { format } => {
             let outcome = run_demo_audit();
             let rendered = render_output(
@@ -978,6 +1012,50 @@ fn handle_init(config: &Path, github_workflow: bool, workflow_path: &Path) -> Re
         config.display()
     );
     Ok(exit_codes::EXIT_OK)
+}
+
+fn filter_changed_tools_for_ai(
+    head: &pactox_core::ContractSnapshot,
+    base: &pactox_core::ContractSnapshot,
+) -> pactox_core::ContractSnapshot {
+    let base_by_name: std::collections::BTreeMap<&str, &pactox_core::ToolContract> =
+        base.tools.iter().map(|t| (t.name.as_str(), t)).collect();
+    let changed_tools = head
+        .tools
+        .iter()
+        .filter(|tool| base_by_name.get(tool.name.as_str()) != Some(tool))
+        .cloned()
+        .collect();
+    pactox_core::ContractSnapshot {
+        schema_version: head.schema_version.clone(),
+        server: head.server.clone(),
+        tools: changed_tools,
+        resources: Vec::new(),
+        prompts: Vec::new(),
+    }
+}
+
+fn write_report_file_atomic(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create directory {}", parent.display()))?;
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pactox.out");
+    let tmp_path = path.with_file_name(format!(".{file_name}.pactox.tmp.{}", std::process::id()));
+    if let Err(err) = fs::write(&tmp_path, content) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| format!("failed to write {}", tmp_path.display()));
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| format!("failed to replace {}", path.display()));
+    }
+    Ok(())
 }
 
 fn write_report_file(path: &Path, content: &str) -> Result<()> {

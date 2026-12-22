@@ -11,10 +11,14 @@ use pactox_core::{
 use serde_json::{Value, json};
 
 use crate::config::PactoxConfig;
-use crate::mcp_config::{McpServerTransport, parse_mcp_config_str};
+use crate::mcp_config::{McpServerTransport, parse_mcp_config_str_raw};
 
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HEADER_LINE_BYTES: u64 = 8 * 1024;
+const MAX_HEADERS: usize = 64;
+const ERR_PARSE: i64 = -32700;
+const ERR_INVALID_REQUEST: i64 = -32600;
+const ERR_METHOD_NOT_FOUND: i64 = -32601;
 
 const SECRET_ENV_FRAGMENTS: &[&str] = &[
     "TOKEN",
@@ -27,20 +31,65 @@ const SECRET_ENV_FRAGMENTS: &[&str] = &[
 ];
 
 /// Runs the synchronous bounded `pactox` LSP server on standard input and output.
-pub(crate) fn run_lsp_server() -> Result<()> {
+pub(crate) fn run_lsp_server() -> Result<i32> {
     let stdin = io::stdin();
     let stdout = io::stdout();
     serve_lsp(stdin.lock(), stdout.lock())
 }
 
-pub(crate) fn serve_lsp<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> Result<()> {
+enum LspFrame {
+    Eof,
+    Message(Value),
+    ParseError,
+}
+
+pub(crate) fn serve_lsp<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> Result<i32> {
     let mut documents: BTreeMap<String, String> = BTreeMap::new();
     let mut shutdown_requested = false;
 
-    while let Some(msg) = read_lsp_message(&mut reader)? {
+    loop {
+        let msg = match read_lsp_message(&mut reader)? {
+            LspFrame::Eof => break,
+            LspFrame::ParseError => {
+                write_lsp_message(
+                    &mut writer,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": Value::Null,
+                        "error": {
+                            "code": ERR_PARSE,
+                            "message": "invalid JSON payload"
+                        }
+                    }),
+                )?;
+                continue;
+            }
+            LspFrame::Message(val) => val,
+        };
+
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let id = msg.get("id").cloned();
         let params = msg.get("params").unwrap_or(&Value::Null);
+
+        if method == "exit" {
+            return Ok(i32::from(!shutdown_requested));
+        }
+        if shutdown_requested {
+            if let Some(req_id) = id {
+                write_lsp_message(
+                    &mut writer,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {
+                            "code": ERR_INVALID_REQUEST,
+                            "message": "server is shutting down"
+                        }
+                    }),
+                )?;
+            }
+            continue;
+        }
 
         match method {
             "initialize" => {
@@ -74,10 +123,6 @@ pub(crate) fn serve_lsp<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> R
                     });
                     write_lsp_message(&mut writer, &resp)?;
                 }
-            }
-            "exit" => {
-                let _ = shutdown_requested;
-                break;
             }
             "textDocument/didOpen" => {
                 if let Some(td) = params.get("textDocument")
@@ -170,7 +215,7 @@ pub(crate) fn serve_lsp<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> R
                             "jsonrpc": "2.0",
                             "id": req_id,
                             "error": {
-                                "code": -32601,
+                                "code": ERR_METHOD_NOT_FOUND,
                                 "message": format!("method `{method}` not supported")
                             }
                         }),
@@ -180,12 +225,13 @@ pub(crate) fn serve_lsp<R: BufRead, W: Write>(mut reader: R, mut writer: W) -> R
         }
     }
 
-    Ok(())
+    Ok(0)
 }
 
-fn read_lsp_message<R: BufRead>(reader: &mut R) -> Result<Option<Value>> {
+fn read_lsp_message<R: BufRead>(reader: &mut R) -> Result<LspFrame> {
     let mut content_length: Option<usize> = None;
     let mut header_line = String::new();
+    let mut header_count = 0usize;
 
     loop {
         header_line.clear();
@@ -193,7 +239,10 @@ fn read_lsp_message<R: BufRead>(reader: &mut R) -> Result<Option<Value>> {
             .take(MAX_HEADER_LINE_BYTES + 1)
             .read_line(&mut header_line)?;
         if read == 0 {
-            return Ok(None);
+            if header_count == 0 {
+                return Ok(LspFrame::Eof);
+            }
+            bail!("unexpected EOF while reading LSP headers");
         }
         if read as u64 > MAX_HEADER_LINE_BYTES {
             bail!("LSP header line exceeded size limit");
@@ -202,12 +251,21 @@ fn read_lsp_message<R: BufRead>(reader: &mut R) -> Result<Option<Value>> {
         if trimmed.is_empty() {
             break;
         }
+        header_count += 1;
+        if header_count > MAX_HEADERS {
+            bail!("LSP header count exceeded limit of {MAX_HEADERS}");
+        }
         if let Some((name, val)) = trimmed.split_once(':')
             && name.trim().eq_ignore_ascii_case("content-length")
         {
             let parsed = val.trim().parse::<usize>()?;
             if parsed > MAX_FRAME_BYTES {
                 bail!("LSP payload exceeded {MAX_FRAME_BYTES} bytes");
+            }
+            if let Some(prev) = content_length
+                && prev != parsed
+            {
+                bail!("conflicting duplicate Content-Length headers");
             }
             content_length = Some(parsed);
         }
@@ -216,10 +274,17 @@ fn read_lsp_message<R: BufRead>(reader: &mut R) -> Result<Option<Value>> {
     let Some(len) = content_length else {
         bail!("missing Content-Length header in LSP frame");
     };
-    let mut body = vec![0u8; len];
-    reader.read_exact(&mut body)?;
-    let msg: Value = serde_json::from_slice(&body)?;
-    Ok(Some(msg))
+    let mut body = Vec::with_capacity(len.min(64 * 1024));
+    let copied = Read::by_ref(reader)
+        .take(len as u64)
+        .read_to_end(&mut body)?;
+    if copied != len {
+        bail!("unexpected EOF while reading LSP payload ({copied}/{len} bytes)");
+    }
+    match serde_json::from_slice::<Value>(&body) {
+        Ok(msg) => Ok(LspFrame::Message(msg)),
+        Err(_) => Ok(LspFrame::ParseError),
+    }
 }
 
 fn write_lsp_message<W: Write>(writer: &mut W, payload: &Value) -> Result<()> {
@@ -270,6 +335,7 @@ fn diagnose_pactox_toml(text: &str) -> Vec<Value> {
                 .span()
                 .map_or(0, |span| byte_offset_to_line(text, span.start));
             vec![make_diagnostic(
+                text,
                 line,
                 1,
                 "PACTOX-TOML",
@@ -280,10 +346,11 @@ fn diagnose_pactox_toml(text: &str) -> Vec<Value> {
 }
 
 fn diagnose_mcp_config(text: &str) -> Vec<Value> {
-    let servers = match parse_mcp_config_str(text) {
+    let servers = match parse_mcp_config_str_raw(text) {
         Ok(list) => list,
         Err(err) => {
             return vec![make_diagnostic(
+                text,
                 0,
                 1,
                 "PACTOX-MCP-CONFIG",
@@ -309,8 +376,9 @@ fn diagnose_mcp_config(text: &str) -> Vec<Value> {
             let looks_secret = SECRET_ENV_FRAGMENTS.iter().any(|frag| upper.contains(frag));
             let trimmed = v.trim();
             if looks_secret && !trimmed.is_empty() && !trimmed.contains("${") {
-                let line = find_line_containing(text, k).unwrap_or(0);
+                let line = find_line_for_server_key(text, &server.id, k).unwrap_or(0);
                 diags.push(make_diagnostic(
+                    text,
                     line,
                     2,
                     "PACTOX-SECRET-LITERAL",
@@ -341,7 +409,10 @@ fn diagnose_snapshot(snap: &ContractSnapshot, text: &str) -> Vec<Value> {
                 .target
                 .split_once(':')
                 .map_or(f.target.as_str(), |(_, n)| n);
-            let line = find_line_containing(text, needle).unwrap_or(0);
+            let quoted = format!("\"{needle}\"");
+            let line = find_line_containing(text, &quoted)
+                .or_else(|| find_line_containing(text, needle))
+                .unwrap_or(0);
             let severity = match f.severity {
                 Severity::Critical | Severity::High => 1,
                 Severity::Medium => 2,
@@ -349,6 +420,7 @@ fn diagnose_snapshot(snap: &ContractSnapshot, text: &str) -> Vec<Value> {
                 _ => 2,
             };
             make_diagnostic(
+                text,
                 line,
                 severity,
                 &f.rule_id.0,
@@ -423,7 +495,7 @@ fn handle_code_action(documents: &BTreeMap<String, String>, params: &Value) -> V
     let Ok(fixed_json) = serde_json::to_string_pretty(&report.snapshot) else {
         return json!([]);
     };
-    let end_line = text.lines().count();
+    let (end_line, end_char) = document_end_position(text);
     json!([{
         "title": format!("Apply pactox autofix ({} fix(es))", report.fixes.len()),
         "kind": "quickfix",
@@ -432,7 +504,7 @@ fn handle_code_action(documents: &BTreeMap<String, String>, params: &Value) -> V
                 uri: [{
                     "range": {
                         "start": { "line": 0, "character": 0 },
-                        "end": { "line": end_line, "character": 0 }
+                        "end": { "line": end_line, "character": end_char }
                     },
                     "newText": format!("{fixed_json}\n")
                 }]
@@ -441,12 +513,44 @@ fn handle_code_action(documents: &BTreeMap<String, String>, params: &Value) -> V
     }])
 }
 
+fn document_end_position(text: &str) -> (usize, usize) {
+    if text.is_empty() {
+        return (0, 0);
+    }
+    let mut line = 0usize;
+    let mut last_start = 0usize;
+    for (idx, b) in text.bytes().enumerate() {
+        if b == b'\n' {
+            line += 1;
+            last_start = idx + 1;
+        }
+    }
+    let tail = text[last_start..].trim_end_matches('\r');
+    let end_char = tail.encode_utf16().count();
+    (line, end_char)
+}
+
+fn utf16_col_to_byte_offset(line: &str, col: usize) -> Option<usize> {
+    let mut utf16_acc = 0usize;
+    for (byte_idx, ch) in line.char_indices() {
+        if utf16_acc == col {
+            return Some(byte_idx);
+        }
+        let next = utf16_acc + ch.len_utf16();
+        if col < next {
+            return Some(byte_idx);
+        }
+        utf16_acc = next;
+    }
+    None
+}
+
 fn rule_token_at_column(line: &str, col: usize) -> Option<String> {
     let bytes = line.as_bytes();
     if bytes.is_empty() {
         return None;
     }
-    let pos = col.min(bytes.len().saturating_sub(1));
+    let pos = utf16_col_to_byte_offset(line, col)?;
     let is_id_char = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
     if !is_id_char(bytes[pos]) {
         return None;
@@ -467,6 +571,20 @@ fn rule_token_at_column(line: &str, col: usize) -> Option<String> {
     }
 }
 
+fn find_line_for_server_key(text: &str, server_id: &str, key: &str) -> Option<usize> {
+    let server_needle = format!("\"{server_id}\"");
+    let key_needle = format!("\"{key}\"");
+    if let Some(start_line) = find_line_containing(text, &server_needle)
+        && let Some(rel) = text
+            .lines()
+            .skip(start_line)
+            .position(|l| l.contains(&key_needle))
+    {
+        return Some(start_line + rel);
+    }
+    find_line_containing(text, &key_needle).or_else(|| find_line_containing(text, key))
+}
+
 fn find_line_containing(text: &str, needle: &str) -> Option<usize> {
     if needle.is_empty() {
         return None;
@@ -476,14 +594,21 @@ fn find_line_containing(text: &str, needle: &str) -> Option<usize> {
 
 fn byte_offset_to_line(text: &str, offset: usize) -> usize {
     let capped = offset.min(text.len());
-    text[..capped].bytes().filter(|&b| b == b'\n').count()
+    text.as_bytes()[..capped]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
 }
 
-fn make_diagnostic(line: usize, severity: u8, code: &str, message: String) -> Value {
+fn make_diagnostic(text: &str, line: usize, severity: u8, code: &str, message: String) -> Value {
+    let end_char = text
+        .lines()
+        .nth(line)
+        .map_or(0, |l| l.trim_end_matches('\r').encode_utf16().count());
     json!({
         "range": {
             "start": { "line": line, "character": 0 },
-            "end": { "line": line, "character": 80 }
+            "end": { "line": line, "character": end_char }
         },
         "severity": severity,
         "code": code,
@@ -508,7 +633,7 @@ mod tests {
     fn decode_frames(raw: &[u8]) -> Vec<Value> {
         let mut cursor = Cursor::new(raw);
         let mut out = Vec::new();
-        while let Some(msg) = read_lsp_message(&mut cursor).unwrap() {
+        while let LspFrame::Message(msg) = read_lsp_message(&mut cursor).unwrap() {
             out.push(msg);
         }
         out
@@ -573,7 +698,8 @@ mod tests {
         input.extend(encode_frame(&json!({"jsonrpc":"2.0","method":"exit"})));
 
         let mut out = Vec::new();
-        serve_lsp(Cursor::new(input), &mut out).unwrap();
+        let exit_code = serve_lsp(Cursor::new(input), &mut out).unwrap();
+        assert_eq!(exit_code, 0);
         let messages = decode_frames(&out);
 
         assert!(
@@ -620,5 +746,32 @@ mod tests {
 
         let action = messages.iter().find(|m| m["id"] == 3).unwrap();
         assert_eq!(action["result"].as_array().unwrap()[0]["kind"], "quickfix");
+    }
+
+    #[test]
+    fn lsp_lifecycle_utf16_hover_and_raw_env_placeholders() {
+        let env_cfg = r#"{"mcpServers":{"srv":{"command":"npx","env":{"HOME_TOKEN":"${PATH}"}}}}"#;
+        assert!(diagnose_mcp_config(env_cfg).is_empty());
+
+        let emoji_line = "⚠️ PX-SEC-004";
+        assert_eq!(rule_token_at_column(emoji_line, 3).as_deref(), Some("PX-SEC-004"));
+        assert_eq!(rule_token_at_column(emoji_line, 50), None);
+
+        let mut shutdown_then_req = Vec::new();
+        shutdown_then_req.extend(encode_frame(
+            &json!({"jsonrpc":"2.0","id":1,"method":"shutdown"}),
+        ));
+        shutdown_then_req.extend(encode_frame(
+            &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{}}),
+        ));
+        shutdown_then_req.extend(encode_frame(&json!({"jsonrpc":"2.0","method":"exit"})));
+        let mut out = Vec::new();
+        assert_eq!(serve_lsp(Cursor::new(shutdown_then_req), &mut out).unwrap(), 0);
+        let frames = decode_frames(&out);
+        assert_eq!(frames[1]["error"]["code"], ERR_INVALID_REQUEST);
+
+        let abrupt_exit = encode_frame(&json!({"jsonrpc":"2.0","method":"exit"}));
+        let mut out2 = Vec::new();
+        assert_eq!(serve_lsp(Cursor::new(abrupt_exit), &mut out2).unwrap(), 1);
     }
 }

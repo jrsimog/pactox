@@ -37,8 +37,17 @@ pub(crate) fn load_mcp_config(path: &Path) -> Result<Vec<ConfiguredServer>> {
         .with_context(|| format!("invalid MCP client config in {}", path.display()))
 }
 
-/// Parses an MCP client configuration JSON document supporting `mcpServers` and `servers`.
+/// Parses an MCP client configuration JSON document, expanding `${VAR}` placeholders.
 pub(crate) fn parse_mcp_config_str(raw: &str) -> Result<Vec<ConfiguredServer>> {
+    parse_mcp_config_inner(raw, true)
+}
+
+/// Parses an MCP client configuration JSON document without expanding `${VAR}` placeholders.
+pub(crate) fn parse_mcp_config_str_raw(raw: &str) -> Result<Vec<ConfiguredServer>> {
+    parse_mcp_config_inner(raw, false)
+}
+
+fn parse_mcp_config_inner(raw: &str, expand_env: bool) -> Result<Vec<ConfiguredServer>> {
     let root: Value = serde_json::from_str(raw).context("failed to parse JSON")?;
     let Some(obj) = root.as_object() else {
         bail!("MCP config root must be a JSON object");
@@ -58,7 +67,7 @@ pub(crate) fn parse_mcp_config_str(raw: &str) -> Result<Vec<ConfiguredServer>> {
         if cfg.get("disabled").and_then(Value::as_bool) == Some(true) {
             continue;
         }
-        let transport = parse_server_transport(id, cfg)?;
+        let transport = parse_server_transport(id, cfg, expand_env)?;
         entries.push(ConfiguredServer {
             id: id.clone(),
             transport,
@@ -67,7 +76,11 @@ pub(crate) fn parse_mcp_config_str(raw: &str) -> Result<Vec<ConfiguredServer>> {
     Ok(entries)
 }
 
-fn parse_server_transport(id: &str, cfg: &Map<String, Value>) -> Result<McpServerTransport> {
+fn parse_server_transport(
+    id: &str,
+    cfg: &Map<String, Value>,
+    expand_env: bool,
+) -> Result<McpServerTransport> {
     let explicit_type = cfg
         .get("type")
         .and_then(Value::as_str)
@@ -78,8 +91,8 @@ fn parse_server_transport(id: &str, cfg: &Map<String, Value>) -> Result<McpServe
         .and_then(Value::as_str);
 
     if let Some(raw_url) = url_field {
-        let url = expand_env_placeholders(raw_url);
-        let headers = parse_string_map(cfg.get("headers"), id, "headers")?;
+        let url = maybe_expand(raw_url, expand_env);
+        let headers = parse_string_map(cfg.get("headers"), id, "headers", expand_env)?;
         return Ok(McpServerTransport::Http { url, headers });
     }
 
@@ -90,14 +103,22 @@ fn parse_server_transport(id: &str, cfg: &Map<String, Value>) -> Result<McpServe
     let Some(raw_command) = cfg.get("command").and_then(Value::as_str) else {
         bail!("server entry `{id}` must define either `command` or `url`");
     };
-    let command = expand_env_placeholders(raw_command);
-    let args = parse_args(cfg.get("args"), id)?;
-    let env = parse_string_map(cfg.get("env"), id, "env")?;
+    let command = maybe_expand(raw_command, expand_env);
+    let args = parse_args(cfg.get("args"), id, expand_env)?;
+    let env = parse_string_map(cfg.get("env"), id, "env", expand_env)?;
 
     Ok(McpServerTransport::Stdio { command, args, env })
 }
 
-fn parse_args(value: Option<&Value>, id: &str) -> Result<Vec<String>> {
+fn maybe_expand(raw: &str, expand_env: bool) -> String {
+    if expand_env {
+        expand_env_placeholders(raw)
+    } else {
+        raw.to_string()
+    }
+}
+
+fn parse_args(value: Option<&Value>, id: &str, expand_env: bool) -> Result<Vec<String>> {
     let Some(raw) = value else {
         return Ok(Vec::new());
     };
@@ -109,7 +130,7 @@ fn parse_args(value: Option<&Value>, id: &str) -> Result<Vec<String>> {
         let Some(text) = item.as_str() else {
             bail!("server entry `{id}` contains a non-string entry in `args`");
         };
-        out.push(expand_env_placeholders(text));
+        out.push(maybe_expand(text, expand_env));
     }
     Ok(out)
 }
@@ -118,6 +139,7 @@ fn parse_string_map(
     value: Option<&Value>,
     id: &str,
     field: &str,
+    expand_env: bool,
 ) -> Result<BTreeMap<String, String>> {
     let Some(raw) = value else {
         return Ok(BTreeMap::new());
@@ -130,7 +152,7 @@ fn parse_string_map(
         let Some(text) = v.as_str() else {
             bail!("server entry `{id}` has non-string value in `{field}` for key `{k}`");
         };
-        out.insert(k.clone(), expand_env_placeholders(text));
+        out.insert(k.clone(), maybe_expand(text, expand_env));
     }
     Ok(out)
 }
@@ -145,6 +167,12 @@ fn expand_env_placeholders(input: &str) -> String {
             out.push_str(&rest[start..]);
             return out;
         };
+        if let Some(nested) = after_open[..end].find("${") {
+            out.push_str("${");
+            out.push_str(&after_open[..nested]);
+            rest = &after_open[nested..];
+            continue;
+        }
         let key_expr = &after_open[..end];
         let var_name = key_expr.strip_prefix("env:").unwrap_or(key_expr);
         if !var_name.is_empty()
