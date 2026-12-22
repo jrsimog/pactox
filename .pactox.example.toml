@@ -14,6 +14,7 @@ warn_per_tool = 350
 unicode_scan = true
 ansi_scan = true
 annotation_audit = true
+prompt_injection_scan = true
 fail_on = "high"
 
 [diff]
@@ -24,3 +25,4 @@ baseline_mode = false
 [smoke]
 timeout_seconds = 10
 read_only_only = true
+check_conformance = false

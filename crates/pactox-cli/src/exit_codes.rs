@@ -20,6 +20,9 @@ pub const EXIT_BUDGET: i32 = 12;
 /// Surface security, Unicode smuggling, or annotation contradiction detected.
 pub const EXIT_SECURITY: i32 = 13;
 
+/// Runtime conformance or error-leakage finding detected.
+pub const EXIT_CONFORMANCE: i32 = 14;
+
 /// Severity and toggle policy controlling when findings fail CI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExitPolicy {
@@ -64,6 +67,12 @@ pub fn exit_code_for_findings(findings: &[Finding], policy: &ExitPolicy) -> i32 
             && (f.severity >= Severity::High || policy.compat_fail_on_warning)
     }) {
         return EXIT_COMPAT;
+    }
+    if findings
+        .iter()
+        .any(|f| f.category == RuleCategory::Conformance)
+    {
+        return EXIT_CONFORMANCE;
     }
     if findings
         .iter()

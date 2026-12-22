@@ -23,6 +23,7 @@ warn_per_tool = 350
 unicode_scan = true
 ansi_scan = true
 annotation_audit = true
+prompt_injection_scan = true
 fail_on = "high"
 
 [diff]
@@ -33,6 +34,7 @@ baseline_mode = false
 [smoke]
 timeout_seconds = 10
 read_only_only = true
+check_conformance = false
 "#;
 
 /// Top-level `.pactox.toml` configuration model.
@@ -120,6 +122,8 @@ pub struct SecurityConfig {
     pub ansi_scan: bool,
     /// Enable `ToolAnnotations` consistency audit.
     pub annotation_audit: bool,
+    /// Enable textual prompt injection and tool poisoning scanning.
+    pub prompt_injection_scan: bool,
     /// Minimum severity that causes CI failure for security and annotation findings.
     pub fail_on: Severity,
 }
@@ -130,6 +134,7 @@ impl Default for SecurityConfig {
             unicode_scan: true,
             ansi_scan: true,
             annotation_audit: true,
+            prompt_injection_scan: true,
             fail_on: Severity::High,
         }
     }
@@ -165,6 +170,8 @@ pub struct SmokeConfig {
     pub timeout_seconds: u64,
     /// Restrict smoke selection to tools explicitly marked `readOnlyHint: true`.
     pub read_only_only: bool,
+    /// Run safe runtime conformance probes (`PX-CONF-001..003`) during `smoke --execute`.
+    pub check_conformance: bool,
 }
 
 impl Default for SmokeConfig {
@@ -172,6 +179,7 @@ impl Default for SmokeConfig {
         Self {
             timeout_seconds: 10,
             read_only_only: true,
+            check_conformance: false,
         }
     }
 }
@@ -214,7 +222,9 @@ mod tests {
         assert_eq!(cfg.tokens.max_delta, 300);
         assert_eq!(cfg.tokens.warn_per_tool, Some(350));
         assert_eq!(cfg.security.fail_on, Severity::High);
+        assert!(cfg.security.prompt_injection_scan);
         assert!(cfg.smoke.read_only_only);
+        assert!(!cfg.smoke.check_conformance);
         assert!(!cfg.compat.providers.contains(&Provider::OpenAiStrict));
     }
 

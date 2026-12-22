@@ -1,7 +1,10 @@
 //! Command-line interface for `pactox`.
 
 mod config;
+mod demo;
 mod exit_codes;
+mod mcp_config;
+mod mcp_server;
 mod source;
 
 use std::collections::BTreeSet;
@@ -12,16 +15,21 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use pactox_core::{
-    DiffOptions, Finding, Provider, SecurityOptions, Severity, TokenBudget, check_compatibility,
-    compute_scorecard, diff_snapshots_with_options, evaluate_budget, find_rule, render_diff_json,
-    render_json, render_markdown, render_sarif, render_terminal, scan_security_with_options,
+    DiffOptions, Finding, NamedSnapshot, Provider, SecurityOptions, Severity, TokenBudget,
+    audit_multi_server, check_compatibility, compute_scorecard, diff_snapshots_with_options,
+    evaluate_budget, find_rule, render_diff_json, render_json, render_markdown, render_multi_json,
+    render_multi_markdown, render_multi_terminal, render_sarif, render_terminal,
+    scan_security_with_options,
 };
-use pactox_transport::select_safe_smoke_tools;
+use pactox_transport::{SmokeOptions, select_safe_smoke_tools};
 
 use crate::config::load_config;
+use crate::demo::run_demo_audit;
 use crate::exit_codes::ExitPolicy;
+use crate::mcp_config::load_mcp_config;
 use crate::source::{
-    execute_live_smoke, load_snapshot, render_smoke_terminal, resolve_live_source, resolve_snapshot,
+    capture_configured_server, execute_live_smoke, load_snapshot, render_smoke_terminal,
+    resolve_live_source, resolve_snapshot,
 };
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
@@ -211,6 +219,33 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
         format: OutputFormat,
     },
+    /// Audit every enabled MCP server declared in a client config file and detect tool shadowing.
+    Scan {
+        /// Path to an MCP client JSON config (`.mcp.json`, `claude_desktop_config.json`, `.cursor/mcp.json`, `.vscode/mcp.json`).
+        #[arg(long)]
+        mcp_config: PathBuf,
+        /// Per-request timeout in seconds for each server capture.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// Optional path to a `.pactox.toml` configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Comma-separated compatibility profiles overriding `.pactox.toml`.
+        #[arg(long, value_delimiter = ',')]
+        providers: Option<Vec<Provider>>,
+        /// Minimum severity for security and annotation findings to fail CI.
+        #[arg(long)]
+        fail_on: Option<Severity>,
+        /// Optional path to additionally write a SARIF 2.1.0 report in the same pass.
+        #[arg(long)]
+        sarif_out: Option<PathBuf>,
+        /// Optional path to additionally write a Markdown summary in the same pass.
+        #[arg(long)]
+        markdown_out: Option<PathBuf>,
+        /// Output format written to stdout.
+        #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
+        format: OutputFormat,
+    },
     /// List or execute safe read-only smoke tests against an MCP server.
     Smoke {
         /// Contract snapshot JSON file.
@@ -228,6 +263,9 @@ enum Commands {
         /// Execute eligible tools live via `tools/call` instead of only listing them.
         #[arg(long)]
         execute: bool,
+        /// Run safe runtime conformance probes (`PX-CONF-001..003`) during `--execute`.
+        #[arg(long)]
+        conformance: bool,
         /// Per-request timeout in seconds for live smoke capture and execution.
         #[arg(long)]
         timeout: Option<u64>,
@@ -235,6 +273,14 @@ enum Commands {
         #[arg(long)]
         config: Option<PathBuf>,
         /// Output format for smoke results.
+        #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
+        format: OutputFormat,
+    },
+    /// Run a read-only MCP `stdio` server exposing `pactox` audit tools.
+    Mcp,
+    /// Run a zero-configuration offline demonstration scorecard in under one second.
+    Demo {
+        /// Output format written to stdout.
         #[arg(long, value_enum, default_value_t = OutputFormat::Terminal)]
         format: OutputFormat,
     },
@@ -467,7 +513,7 @@ fn run(cli: Cli) -> Result<i32> {
                 unicode_scan: cfg.security.unicode_scan,
                 ansi_scan: cfg.security.ansi_scan,
                 annotation_audit: cfg.security.annotation_audit,
-                prompt_injection_scan: true,
+                prompt_injection_scan: cfg.security.prompt_injection_scan,
             };
             let diff_opts = DiffOptions {
                 detect_description_drift: cfg.diff.detect_description_drift,
@@ -544,12 +590,78 @@ fn run(cli: Cli) -> Result<i32> {
             };
             Ok(exit_codes::exit_code_for_findings(&findings, &policy))
         }
+        Commands::Scan {
+            mcp_config,
+            timeout,
+            config,
+            providers,
+            fail_on,
+            sarif_out,
+            markdown_out,
+            format,
+        } => {
+            let cfg = load_config(config.as_deref())?;
+            let timeout_secs = timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
+            let entries = load_mcp_config(&mcp_config)?;
+            if entries.is_empty() {
+                bail!("no enabled MCP servers found in {}", mcp_config.display());
+            }
+            let mut snapshots = Vec::with_capacity(entries.len());
+            for entry in &entries {
+                let snapshot = capture_configured_server(entry, timeout_secs)
+                    .with_context(|| format!("failed to capture server `{}`", entry.id))?;
+                snapshots.push(NamedSnapshot {
+                    server_id: entry.id.clone(),
+                    snapshot,
+                });
+            }
+            let active_providers = providers.unwrap_or(cfg.compat.providers);
+            let sec_opts = SecurityOptions {
+                unicode_scan: cfg.security.unicode_scan,
+                ansi_scan: cfg.security.ansi_scan,
+                annotation_audit: cfg.security.annotation_audit,
+                prompt_injection_scan: cfg.security.prompt_injection_scan,
+            };
+            let budget = TokenBudget {
+                max_total: cfg.tokens.max_total,
+                max_delta: cfg.tokens.max_delta,
+                warn_per_tool: cfg.tokens.warn_per_tool,
+            };
+            let report = audit_multi_server(&snapshots, &active_providers, &budget, &sec_opts);
+            let all_findings = report.all_findings();
+            let artifact_uri = normalize_sarif_uri(&mcp_config);
+
+            if let Some(sarif_path) = sarif_out {
+                let sarif_payload = render_sarif(&all_findings, &artifact_uri)?;
+                write_report_file(&sarif_path, &sarif_payload)?;
+            }
+            if let Some(md_path) = markdown_out {
+                let md_payload = render_multi_markdown(&report);
+                write_report_file(&md_path, &md_payload)?;
+            }
+
+            let rendered = match format {
+                OutputFormat::Terminal => render_multi_terminal(&report),
+                OutputFormat::Markdown => render_multi_markdown(&report),
+                OutputFormat::Json => render_multi_json(&report)?,
+                OutputFormat::Sarif => render_sarif(&all_findings, &artifact_uri)?,
+            };
+            print!("{rendered}");
+
+            let policy = ExitPolicy {
+                fail_on_breaking: cfg.diff.fail_on_breaking,
+                compat_fail_on_warning: cfg.compat.fail_on_warning,
+                security_fail_on: fail_on.unwrap_or(cfg.security.fail_on),
+            };
+            Ok(exit_codes::exit_code_for_findings(&all_findings, &policy))
+        }
         Commands::Smoke {
             input,
             stdio,
             http,
             headers,
             execute,
+            conformance,
             timeout,
             config,
             format,
@@ -563,8 +675,11 @@ fn run(cli: Cli) -> Result<i32> {
                     http.as_deref(),
                     &headers,
                 )?;
-                let report =
-                    execute_live_smoke(&live_source, timeout_secs, cfg.smoke.read_only_only)?;
+                let options = SmokeOptions {
+                    read_only_only: cfg.smoke.read_only_only,
+                    check_conformance: conformance || cfg.smoke.check_conformance,
+                };
+                let report = execute_live_smoke(&live_source, timeout_secs, options)?;
                 match format {
                     OutputFormat::Json => {
                         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -577,7 +692,13 @@ fn run(cli: Cli) -> Result<i32> {
                 if report.failed > 0 {
                     return Ok(exit_codes::EXIT_RUNTIME);
                 }
+                if !report.conformance_findings.is_empty() {
+                    return Ok(exit_codes::EXIT_CONFORMANCE);
+                }
                 return Ok(exit_codes::EXIT_OK);
+            }
+            if conformance {
+                bail!("--conformance requires --execute");
             }
 
             let (snap, _) = resolve_snapshot(
@@ -610,6 +731,23 @@ fn run(cli: Cli) -> Result<i32> {
                 }
                 _ => bail!("`smoke` supports --format terminal or --format json"),
             }
+            Ok(exit_codes::EXIT_OK)
+        }
+        Commands::Mcp => {
+            mcp_server::run_stdio_server()?;
+            Ok(exit_codes::EXIT_OK)
+        }
+        Commands::Demo { format } => {
+            let outcome = run_demo_audit();
+            let rendered = render_output(
+                format,
+                &outcome.server_name,
+                outcome.scorecard,
+                &outcome.tokens,
+                &outcome.findings,
+                "demo-mcp.lock.json",
+            )?;
+            print!("{rendered}");
             Ok(exit_codes::EXIT_OK)
         }
         Commands::Explain { rule_id } => {
