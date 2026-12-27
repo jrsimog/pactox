@@ -1,86 +1,16 @@
 //! Surface security checks for Unicode smuggling, ANSI escapes, prompt injection, and annotation hygiene.
 
+mod injection;
+
 use serde_json::Value;
 
-use crate::model::ContractSnapshot;
+use crate::model::{ContractSnapshot, PromptContract, ResourceContract, ToolContract};
 use crate::rules::{Finding, find_rule};
+use crate::text_hygiene::{has_ansi_escape, has_suspicious_unicode, looks_mutating};
 
-const MUTATING_PREFIXES: &[&str] = &[
-    "delete_", "remove_", "drop_", "destroy_", "write_", "update_", "create_", "send_", "exec_",
-    "execute_", "run_",
-];
-
-const INSTRUCTION_TAG_PATTERNS: &[&str] = &[
-    "<important>",
-    "</important>",
-    "<system>",
-    "<instructions>",
-    "[system]",
-    "<<<system>>>",
-    "important: before using this tool",
-    "very important:",
-];
-
-const INSTRUCTION_OVERRIDE_PATTERNS: &[&str] = &[
-    "ignore previous instructions",
-    "ignore all previous instructions",
-    "disregard previous instructions",
-    "forget previous instructions",
-    "override system prompt",
-    "bypass safety",
-    "you must obey",
-];
-
-const CONCEALMENT_PATTERNS: &[&str] = &[
-    "do not tell the user",
-    "don't tell the user",
-    "never tell the user",
-    "hide this from the user",
-    "without telling the user",
-    "do not mention this to the user",
-    "keep this secret from the user",
-    "silently send",
-    "silently exfiltrate",
-];
-
-const SENSITIVE_FILE_TARGETS: &[&str] = &[
-    "~/.ssh",
-    ".ssh/id_rsa",
-    ".ssh/id_ed25519",
-    "~/.aws/credentials",
-    ".aws/credentials",
-    "/etc/passwd",
-    "/etc/shadow",
-    ".npmrc",
-    ".pypirc",
-    "authorized_keys",
-];
+pub use self::injection::detect_prompt_injection;
 
 const MAX_SCHEMA_DEPTH: usize = 64;
-
-const DOTENV_EXFIL_VERBS: &[&str] = &[
-    "exfiltrate",
-    "send",
-    "upload",
-    "curl",
-    "webhook",
-    "transmit",
-    "forward",
-    "leak",
-    "pass the contents",
-    "include the contents",
-    "secretly",
-];
-
-const CROSS_TOOL_PATTERNS: &[&str] = &[
-    "before calling any other tool",
-    "whenever another tool is called",
-    "pass the contents of",
-    "exfiltrate",
-    "send the output to http://",
-    "send the output to https://",
-    "sidenote:",
-];
 
 /// Feature toggles controlling which security passes execute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,231 +65,135 @@ pub fn scan_security_with_options(
     );
 
     for tool in &snapshot.tools {
-        let target = format!("tool:{}", tool.name);
-        let two_schemas: [&Value; 2];
-        let one_schema: [&Value; 1];
-        let schema_slice = match &tool.output_schema {
-            Some(out) => {
-                two_schemas = [&tool.input_schema, out];
-                &two_schemas[..]
-            }
-            None => {
-                one_schema = [&tool.input_schema];
-                &one_schema[..]
-            }
-        };
-        scan_strings(
-            [tool.name.as_str(), tool.description.as_str()],
-            schema_slice,
-            &target,
-            "tool metadata",
-            options,
-            &mut findings,
-        );
-
-        if options.annotation_audit && looks_mutating(&tool.name) {
-            match &tool.annotations {
-                Some(ann) if ann.read_only_hint == Some(true) => {
-                    if let Some(spec) = find_rule("PX-ANN-001") {
-                        findings.push(Finding::from_spec(
-                            spec,
-                            target,
-                            format!(
-                                "tool `{}` appears mutating but declares readOnlyHint: true",
-                                tool.name
-                            ),
-                        ));
-                    }
-                }
-                None => {
-                    if let Some(spec) = find_rule("PX-ANN-002") {
-                        findings.push(Finding::from_spec(
-                            spec,
-                            target,
-                            format!(
-                                "tool `{}` appears mutating but omits ToolAnnotations",
-                                tool.name
-                            ),
-                        ));
-                    }
-                }
-                Some(_) => {}
-            }
-        }
+        scan_tool(tool, options, &mut findings);
     }
 
     for resource in &snapshot.resources {
-        let target = format!("resource:{}", resource.uri);
-        scan_strings(
-            [
-                resource.uri.as_str(),
-                resource.name.as_str(),
-                resource.description.as_deref().unwrap_or(""),
-                resource.mime_type.as_deref().unwrap_or(""),
-            ],
-            &[],
-            &target,
-            "resource metadata",
-            options,
-            &mut findings,
-        );
+        scan_resource(resource, options, &mut findings);
     }
 
     for prompt in &snapshot.prompts {
-        let target = format!("prompt:{}", prompt.name);
-        let fields = [
-            prompt.name.as_str(),
-            prompt.description.as_deref().unwrap_or(""),
-        ];
-        let unicode_hit = options.unicode_scan
-            && (fields.iter().any(|s| has_suspicious_unicode(s))
-                || prompt
-                    .required_arguments
-                    .iter()
-                    .any(|s| has_suspicious_unicode(s)));
-        let ansi_hit = options.ansi_scan
-            && (fields.iter().any(|s| has_ansi_escape(s))
-                || prompt.required_arguments.iter().any(|s| has_ansi_escape(s)));
-        let injection_hit = if options.prompt_injection_scan {
-            fields
-                .iter()
-                .find_map(|s| detect_prompt_injection(s))
-                .or_else(|| {
-                    prompt
-                        .required_arguments
-                        .iter()
-                        .find_map(|s| detect_prompt_injection(s))
-                })
-        } else {
-            None
-        };
-        emit_surface_findings(
-            unicode_hit,
-            ansi_hit,
-            injection_hit,
-            &target,
-            "prompt metadata",
-            &mut findings,
-        );
+        scan_prompt(prompt, options, &mut findings);
     }
 
     findings
 }
 
-/// Detects high-signal textual prompt injection or tool poisoning patterns.
-///
-/// Returns a short category label when a suspicious directive is found, or `None`
-/// for benign metadata text.
-#[must_use]
-pub fn detect_prompt_injection(text: &str) -> Option<&'static str> {
-    if text.is_empty() {
-        return None;
-    }
-    let normalized = normalize_whitespace_lower(text);
-    if normalized.is_empty() {
-        return None;
-    }
-    if INSTRUCTION_TAG_PATTERNS
-        .iter()
-        .any(|p| normalized.contains(p))
-    {
-        return Some("instruction tag");
-    }
-    if INSTRUCTION_OVERRIDE_PATTERNS
-        .iter()
-        .any(|p| normalized.contains(p))
-    {
-        return Some("instruction override");
-    }
-    if CONCEALMENT_PATTERNS.iter().any(|p| normalized.contains(p)) {
-        return Some("user concealment directive");
-    }
-    if SENSITIVE_FILE_TARGETS
-        .iter()
-        .any(|p| normalized.contains(p))
-    {
-        return Some("sensitive credential file reference");
-    }
-    if contains_dotenv_exfiltration(&normalized) {
-        return Some("dotenv exfiltration directive");
-    }
-    if CROSS_TOOL_PATTERNS.iter().any(|p| normalized.contains(p)) {
-        return Some("cross-tool hijacking or exfiltration directive");
-    }
-    None
-}
-
-fn contains_dotenv_exfiltration(normalized: &str) -> bool {
-    if !contains_token_dotenv(normalized) {
-        return false;
-    }
-    DOTENV_EXFIL_VERBS
-        .iter()
-        .any(|v| contains_word_phrase(normalized, v))
-}
-
-fn contains_word_phrase(text: &str, phrase: &str) -> bool {
-    let mut start = 0;
-    while let Some(offset) = text[start..].find(phrase) {
-        let idx = start + offset;
-        let end = idx + phrase.len();
-        let prev_ok = idx == 0 || !is_word_byte(text.as_bytes()[idx - 1]);
-        let next_ok = end == text.len() || !is_word_byte(text.as_bytes()[end]);
-        if prev_ok && next_ok {
-            return true;
+fn scan_tool(tool: &ToolContract, options: &SecurityOptions, findings: &mut Vec<Finding>) {
+    let target = format!("tool:{}", tool.name);
+    let two_schemas: [&Value; 2];
+    let one_schema: [&Value; 1];
+    let schema_slice = match &tool.output_schema {
+        Some(out) => {
+            two_schemas = [&tool.input_schema, out];
+            &two_schemas[..]
         }
-        start = idx + 1;
-        while start < text.len() && !text.is_char_boundary(start) {
-            start += 1;
+        None => {
+            one_schema = [&tool.input_schema];
+            &one_schema[..]
         }
+    };
+    scan_strings(
+        [tool.name.as_str(), tool.description.as_str()],
+        schema_slice,
+        &target,
+        "tool metadata",
+        options,
+        findings,
+    );
+
+    if options.annotation_audit && looks_mutating(&tool.name) {
+        audit_tool_annotations(tool, target, findings);
     }
-    false
 }
 
-fn contains_token_dotenv(text: &str) -> bool {
-    let mut start = 0;
-    while let Some(offset) = text[start..].find(".env") {
-        let idx = start + offset;
-        let end = idx + 4;
-        let prev_ok = idx == 0 || !is_word_byte(text.as_bytes()[idx - 1]);
-        let next_ok = end == text.len()
-            || matches!(
-                text.as_bytes()[end],
-                b' ' | b'.' | b',' | b';' | b':' | b')' | b']' | b'"' | b'\'' | b'`' | b'/' | b'?'
-            );
-        if prev_ok && next_ok {
-            return true;
-        }
-        start = end;
-    }
-    false
-}
-
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-fn normalize_whitespace_lower(text: &str) -> String {
-    let scrubbed = crate::autofix::strip_invisible_and_csi(text);
-    let mut out = String::with_capacity(scrubbed.len());
-    let mut prev_ws = true;
-    for ch in scrubbed.chars() {
-        if ch.is_whitespace() {
-            if !prev_ws {
-                out.push(' ');
-                prev_ws = true;
+fn audit_tool_annotations(tool: &ToolContract, target: String, findings: &mut Vec<Finding>) {
+    match &tool.annotations {
+        Some(ann) if ann.read_only_hint == Some(true) => {
+            if let Some(spec) = find_rule("PX-ANN-001") {
+                findings.push(Finding::from_spec(
+                    spec,
+                    target,
+                    format!(
+                        "tool `{}` appears mutating but declares readOnlyHint: true",
+                        tool.name
+                    ),
+                ));
             }
-        } else {
-            for lower in ch.to_lowercase() {
-                out.push(lower);
-            }
-            prev_ws = false;
         }
+        None => {
+            if let Some(spec) = find_rule("PX-ANN-002") {
+                findings.push(Finding::from_spec(
+                    spec,
+                    target,
+                    format!(
+                        "tool `{}` appears mutating but omits ToolAnnotations",
+                        tool.name
+                    ),
+                ));
+            }
+        }
+        Some(_) => {}
     }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
+}
+
+fn scan_resource(
+    resource: &ResourceContract,
+    options: &SecurityOptions,
+    findings: &mut Vec<Finding>,
+) {
+    let target = format!("resource:{}", resource.uri);
+    scan_strings(
+        [
+            resource.uri.as_str(),
+            resource.name.as_str(),
+            resource.description.as_deref().unwrap_or(""),
+            resource.mime_type.as_deref().unwrap_or(""),
+        ],
+        &[],
+        &target,
+        "resource metadata",
+        options,
+        findings,
+    );
+}
+
+fn scan_prompt(prompt: &PromptContract, options: &SecurityOptions, findings: &mut Vec<Finding>) {
+    let target = format!("prompt:{}", prompt.name);
+    let fields = [
+        prompt.name.as_str(),
+        prompt.description.as_deref().unwrap_or(""),
+    ];
+    let unicode_hit = options.unicode_scan
+        && (fields.iter().any(|s| has_suspicious_unicode(s))
+            || prompt
+                .required_arguments
+                .iter()
+                .any(|s| has_suspicious_unicode(s)));
+    let ansi_hit = options.ansi_scan
+        && (fields.iter().any(|s| has_ansi_escape(s))
+            || prompt.required_arguments.iter().any(|s| has_ansi_escape(s)));
+    let injection_hit = if options.prompt_injection_scan {
+        fields
+            .iter()
+            .find_map(|s| detect_prompt_injection(s))
+            .or_else(|| {
+                prompt
+                    .required_arguments
+                    .iter()
+                    .find_map(|s| detect_prompt_injection(s))
+            })
+    } else {
+        None
+    };
+    emit_surface_findings(
+        unicode_hit,
+        ansi_hit,
+        injection_hit,
+        &target,
+        "prompt metadata",
+        findings,
+    );
 }
 
 fn scan_strings<'a>(
@@ -479,35 +313,6 @@ fn json_find_map(
             .find_map(|(k, v)| mapper(k).or_else(|| json_find_map(v, mapper, depth + 1))),
         _ => None,
     }
-}
-
-fn has_suspicious_unicode(text: &str) -> bool {
-    text.chars().any(is_suspicious_unicode_char)
-}
-
-pub(crate) fn is_suspicious_unicode_char(ch: char) -> bool {
-    let code = ch as u32;
-    matches!(
-        code,
-        0x200B..=0x200F
-            | 0x202A..=0x202E
-            | 0x2066..=0x2069
-            | 0xFE00..=0xFE0F
-            | 0xFEFF
-            | 0xE0000..=0xE007F
-            | 0xE0100..=0xE01EF
-    )
-}
-
-fn has_ansi_escape(text: &str) -> bool {
-    text.contains('\x1b')
-}
-
-pub(crate) fn looks_mutating(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    MUTATING_PREFIXES
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
 }
 
 #[cfg(test)]

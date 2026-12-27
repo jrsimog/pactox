@@ -104,6 +104,13 @@ jobs:
           sha256sum pactox-* > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Upload SHA256SUMS artifact for downstream publishers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: release-checksums
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
         with:
@@ -121,3 +128,246 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
+
+      - name: Publish workspace crates in dependency order
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CARGO_REGISTRY_TOKEN}" ]; then
+            echo "::notice::CARGO_REGISTRY_TOKEN secret not set; skipping crates.io publish."
+            exit 0
+          fi
+          publish_crate() {
+            local pkg="$1"
+            local out
+            if out="$(cargo publish -p "${pkg}" --locked 2>&1)"; then
+              echo "${out}"
+            elif printf '%s' "${out}" | grep -qi "already exists"; then
+              echo "${pkg} already published on crates.io; continuing."
+            else
+              echo "${out}" >&2
+              exit 1
+            fi
+          }
+          publish_crate pactox-core
+          sleep 25
+          publish_crate pactox-transport
+          sleep 25
+          publish_crate pactox
+
+  publish-npm:
+    name: Publish to npm
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        if: vars.NPM_TRUSTED_PUBLISHING == 'true'
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        if: vars.NPM_TRUSTED_PUBLISHING != 'true'
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Test and publish npm wrapper with provenance
+        shell: bash
+        working-directory: packaging/npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TRUSTED_PUBLISHING: ${{ vars.NPM_TRUSTED_PUBLISHING }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          PACTOX_SKIP_DOWNLOAD: '1'
+        run: |
+          set -euo pipefail
+          node --test test/installer.test.js
+          if [ -z "${NODE_AUTH_TOKEN}" ] && [ "${NPM_TRUSTED_PUBLISHING}" != "true" ]; then
+            echo "::notice::Neither NPM_TOKEN secret nor NPM_TRUSTED_PUBLISHING variable is set; skipping npm publish."
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          if curl -fsSL --proto '=https' --tlsv1.2 "https://registry.npmjs.org/pactox/${VERSION}" >/dev/null 2>&1; then
+            echo "pactox@${VERSION} already published on npm; continuing."
+            exit 0
+          fi
+          if [ "${NPM_TRUSTED_PUBLISHING}" = "true" ]; then
+            unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG
+          fi
+          npm publish --provenance --access public
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: '3.12'
+
+      - name: Test and build PyPI distributions
+        id: build
+        shell: bash
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          PYPI_TRUSTED_PUBLISHING: ${{ vars.PYPI_TRUSTED_PUBLISHING }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s packaging/pypi/tests -v
+          if [ -z "${PYPI_API_TOKEN}" ] && [ "${PYPI_TRUSTED_PUBLISHING}" != "true" ]; then
+            echo "::notice::Neither PYPI_API_TOKEN secret nor PYPI_TRUSTED_PUBLISHING variable is set; skipping PyPI publish."
+            echo "should_publish=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          python3 -m pip install 'build==1.2.2.post1'
+          python3 -m build packaging/pypi --outdir dist-pypi
+          echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload to PyPI (Trusted Publishing OIDC)
+        if: steps.build.outputs.should_publish == 'true' && vars.PYPI_TRUSTED_PUBLISHING == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # release/v1
+        with:
+          packages-dir: dist-pypi
+          skip-existing: true
+
+      - name: Upload to PyPI (API token)
+        if: steps.build.outputs.should_publish == 'true' && vars.PYPI_TRUSTED_PUBLISHING != 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: dist-pypi
+          skip-existing: true
+
+  publish-homebrew:
+    name: Update Homebrew Tap
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download SHA256SUMS
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: release-checksums
+          path: checksums
+
+      - name: Render formula and check tap token
+        id: tap
+        shell: bash
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          ./packaging/homebrew/render-formula.sh "${VERSION}" checksums/SHA256SUMS > /tmp/pactox.rb
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN secret not set; rendered formula verified locally, skipping tap push."
+            echo "has_token=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "has_token=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout jrsimog/homebrew-tap
+        if: steps.tap.outputs.has_token == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: jrsimog/homebrew-tap
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Commit and push updated Homebrew formula
+        if: steps.tap.outputs.has_token == 'true'
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p homebrew-tap/Formula
+          cp /tmp/pactox.rb homebrew-tap/Formula/pactox.rb
+          cd homebrew-tap
+          if git diff --quiet Formula/pactox.rb; then
+            echo "Homebrew formula already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/pactox.rb
+          git commit -m "chore(pactox): bump formula to v${VERSION}"
+          git push origin main
+
+  publish-mcp-registry:
+    name: Publish to Official MCP Registry
+    needs: [publish, publish-npm, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Verify package propagation and publish server.json via GitHub OIDC
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          MCP_PUBLISHER_VERSION: '1.8.45'
+          MCP_PUBLISHER_SHA256: 'bc5788bfe84a5766eaed844a17116c12dc4ea1e90d840fa2fa723f7561d05a83'
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          NPM_OK=false
+          PYPI_OK=false
+          OCI_OK=false
+          for _ in $(seq 1 30); do
+            if curl -fsSL --proto '=https' --tlsv1.2 "https://registry.npmjs.org/pactox/${VERSION}" >/dev/null 2>&1; then
+              NPM_OK=true
+            fi
+            if curl -fsSL --proto '=https' --tlsv1.2 "https://pypi.org/pypi/pactox/${VERSION}/json" >/dev/null 2>&1; then
+              PYPI_OK=true
+            fi
+            GHCR_TOKEN="$(curl -fsSL --proto '=https' --tlsv1.2 "https://ghcr.io/token?scope=repository:jrsimog/pactox:pull" 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin).get('token',''))" 2>/dev/null || true)"
+            if [ -n "${GHCR_TOKEN}" ] && curl -fsSI --proto '=https' --tlsv1.2 -H "Authorization: Bearer ${GHCR_TOKEN}" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/jrsimog/pactox/manifests/${VERSION}" >/dev/null 2>&1; then
+              OCI_OK=true
+            fi
+            if [ "${NPM_OK}" = "true" ] && [ "${PYPI_OK}" = "true" ] && [ "${OCI_OK}" = "true" ]; then
+              break
+            fi
+            sleep 20
+          done
+          if [ "${NPM_OK}" != "true" ] || [ "${PYPI_OK}" != "true" ] || [ "${OCI_OK}" != "true" ]; then
+            echo "::notice::Waiting packages not ready (npm=${NPM_OK}, pypi=${PYPI_OK}, oci=${OCI_OK}) for pactox ${VERSION}; skipping MCP Registry publish."
+            exit 0
+          fi
+          BASE_URL="https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}"
+          ARCHIVE="mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 "${BASE_URL}/${ARCHIVE}" -o "/tmp/${ARCHIVE}"
+          printf '%s  /tmp/%s\n' "${MCP_PUBLISHER_SHA256}" "${ARCHIVE}" | sha256sum -c -
+          tar -xzf "/tmp/${ARCHIVE}" -C /tmp mcp-publisher
+          /tmp/mcp-publisher login github-oidc
+          /tmp/mcp-publisher publish

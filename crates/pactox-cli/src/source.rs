@@ -9,7 +9,8 @@ use anyhow::{Context, Result, bail};
 use pactox_core::ContractSnapshot;
 use pactox_transport::{
     CaptureTiming, HttpConfig, SmokeOptions, SmokeReport, SmokeStatus, StdioConfig,
-    capture_http_snapshot, capture_stdio_snapshot, parse_http_header, parse_stdio_command,
+    capture_http_snapshot, capture_http_snapshot_async, capture_stdio_snapshot,
+    capture_stdio_snapshot_async, parse_http_header, parse_stdio_command,
     run_http_smoke_with_options, run_stdio_smoke_with_options, validate_http_url,
 };
 
@@ -127,29 +128,31 @@ pub(crate) fn execute_live_smoke(
     }
 }
 
-/// Captures a live contract snapshot from a server entry loaded from an MCP client config.
-pub(crate) fn capture_configured_server(
+/// Captures a live contract snapshot asynchronously from a configured MCP server entry.
+pub(crate) async fn capture_configured_server_async(
     server: &ConfiguredServer,
     timeout_secs: u64,
 ) -> Result<ContractSnapshot> {
     let timeout = Duration::from_secs(timeout_secs);
     match &server.transport {
         McpServerTransport::Stdio { command, args, env } => {
-            let outcome = capture_stdio_snapshot(&StdioConfig {
+            let outcome = capture_stdio_snapshot_async(&StdioConfig {
                 command: command.clone(),
                 args: args.clone(),
                 env: env.clone(),
                 timeout,
-            })?;
+            })
+            .await?;
             Ok(outcome.snapshot)
         }
         McpServerTransport::Http { url, headers } => {
             validate_http_url(url)?;
-            let outcome = capture_http_snapshot(&HttpConfig {
+            let outcome = capture_http_snapshot_async(&HttpConfig {
                 url: url.clone(),
                 headers: headers.clone(),
                 timeout,
-            })?;
+            })
+            .await?;
             Ok(outcome.snapshot)
         }
     }

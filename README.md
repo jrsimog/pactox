@@ -23,6 +23,7 @@ All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdi
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](https://github.com/jrsimog/pactox/blob/main/LICENSE-MIT)
 [![Security Policy](https://img.shields.io/badge/unsafe-forbid-success.svg)](https://github.com/jrsimog/pactox/blob/main/Cargo.toml)
 [![Offline First](https://img.shields.io/badge/server%20cost-%240%20%7C%20offline--first-brightgreen.svg)](#security-and-privacy)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B.svg?logo=kofi&logoColor=white)](https://ko-fi.com/jrsimog)
 
 [30-Second Setup](#30-second-setup) · [Customize for Your Repo](#customize-for-your-repository) · [See It In Action](#see-it-in-action) · [Architecture](#architecture) · [Rule Catalog](#rule-catalog) · [Roadmap](#roadmap) · [Changelog](https://github.com/jrsimog/pactox/blob/main/CHANGELOG.md)
 
@@ -64,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jrsimog/pactox@v0.3.1
+      - uses: jrsimog/pactox@v0.3.2
         with:
           stdio: './target/release/my-mcp-server mcp'
 ```
@@ -102,7 +103,7 @@ cargo binstall pactox
 brew install jrsimog/tap/pactox
 
 # Minimal distroless container (multi-arch linux/amd64, linux/arm64)
-docker pull ghcr.io/jrsimog/pactox:0.3.1
+docker pull ghcr.io/jrsimog/pactox:0.3.2
 ```
 
 You can also install from the [GitHub Marketplace Action](https://github.com/marketplace/actions/pactox) or build the container locally from [`Dockerfile`](https://github.com/jrsimog/pactox/blob/main/Dockerfile).
@@ -282,10 +283,18 @@ Teams shipping MCP servers face four failure modes that standard unit tests miss
 
 **Live production proof:** See `pactox` running in CI with SARIF 2.1.0 Code Scanning on [`jrsimog/whatsapp-mcp-rs` PR #9](https://github.com/jrsimog/whatsapp-mcp-rs/pull/9) (auditing an 87-tool Rust MCP server).
 
-### Offline Interactive HTML Dashboard (`pactox demo --format html`)
+### Offline Interactive HTML Dashboards
+
+**1. Clean self-audit (`pactox check --stdio "pactox mcp" --format html`): 100/100 (Grade A)**
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/jrsimog/pactox/main/docs/assets/dashboard-preview.png" alt="pactox offline interactive HTML dashboard showing score, token cost bars, and filterable findings" width="900" />
+  <img src="https://raw.githubusercontent.com/jrsimog/pactox/main/docs/assets/dashboard-clean.png" alt="pactox self-audit HTML dashboard showing 100/100 Grade A and 0 findings on pactox mcp" width="900" />
+</p>
+
+**2. Catching real contract and security defects (`pactox demo --format html`):** sample output against an intentionally vulnerable demo fixture (`pactox-demo-mcp`) with 8 planted issues (breaking change, Gemini `$ref`, prompt injection, misleading `readOnlyHint`, and token delta).
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/jrsimog/pactox/main/docs/assets/dashboard-preview.png" alt="pactox offline interactive HTML dashboard showing score, token cost bars, and filterable findings on the demo fixture" width="900" />
 </p>
 
 ### Terminal scorecard
@@ -501,7 +510,8 @@ Opt-in `--ai-audit` accepts `--ai-provider` values `openai`, `anthropic`, `gemin
 - **v0.1.0:** Modular Rust 2024 workspace, live `stdio` MCP capture with pagination and timeouts, `pactox init --github-workflow` onboarding, `.pactox.toml` configuration loading, canonical `mcp.lock.json` hashing, recursive `diff` + SemVer (including JSON `semver_bump`/`changes`), multi-LLM compat matrix with opt-in `openai-strict`, token budgets with `warn_per_tool`, Unicode/ANSI/`ToolAnnotations` scanner across all surfaces, Terminal/Markdown/JSON/SARIF 2.1.0 with `driver.rules`, Criterion benchmarks (`bench.yml`), cross-OS GitHub Action (`action.yml`), multi-OS CI, release pipeline (5 targets + `SHA256SUMS` + SLSA provenance), and GitHub Pages.
 - **v0.2.0:** Streamable HTTP and legacy HTTP+SSE live capture (with redirect blocking and same-origin SSE validation), live read-only `smoke --execute`, `Cargo.toml`-based version resolution for SHA-pinned Actions, sanitized sticky PR comments, published on [`crates.io`](https://crates.io/crates/pactox) (`pactox-core`, `pactox-transport`, `pactox`) with `cargo-binstall` metadata, [GitHub Marketplace](https://github.com/marketplace/actions/pactox), Homebrew tap ([`jrsimog/homebrew-tap`](https://github.com/jrsimog/homebrew-tap)), minimal distroless GHCR image (`ghcr.io/jrsimog/pactox:0.2.0`), `SECURITY.md`, and full Apache-2.0 text.
 - **v0.3.0:** 27 built-in rules plus declarative custom rules (`--rules`, `PX-CUST-*`), textual tool-poisoning detector (`PX-SEC-004`), multi-server `mcp.json` scanner with cross-server shadowing (`pactox scan --mcp-config`, `PX-SEC-005`), 6 runtime conformance probes (`smoke --execute --conformance`, `PX-CONF-001..006`, exit code `14`), deterministic autofix (`pactox fix`), zero-dependency IDE LSP (`pactox lsp`), self-contained interactive HTML dashboards (`--format html`, `--html-out`), opt-in BYOK semantic AI audit (`--ai-audit`, `PX-AI-001..002`), built-in read-only MCP server (`pactox mcp` + `server.json`), `pactox demo`, OpenSSF Scorecard workflow, SHA-256 verified `install.sh` / `install.ps1` installers, zero-dependency `packaging/npm` and `packaging/pypi` wrappers, and SHA-pinned GitHub Actions.
-- **v0.3.1 (Current release):** One-click VS Code / VS Code Insiders MCP install links and `.vscode/mcp.json` docs across GitHub, npm, and PyPI, version-derived `pactox init --github-workflow` template (`CARGO_PKG_VERSION`), single-line `PX-*` rule badges in generated HTML dashboards, absolute README links for external registries, community health files (100% score), and Ko-fi / PayPal sponsorship metadata.
+- **v0.3.1:** One-click VS Code / VS Code Insiders MCP install links and `.vscode/mcp.json` docs across GitHub, npm, and PyPI, version-derived `pactox init --github-workflow` template (`CARGO_PKG_VERSION`), single-line `PX-*` rule badges in generated HTML dashboards, VS Code E2E integration tests, absolute README links, community health files (100% score), and Ko-fi / PayPal sponsorship metadata.
+- **v0.3.2 (Current release):** Full internal modularization across `pactox-core`, `pactox-transport`, and `pactox-cli` (every production module under 450 lines, preserving 100% public API compatibility), bounded concurrent multi-server `pactox scan` with deterministic ordering, atomic writes on `pactox snapshot`, automated post-release publishing in `release.yml` (crates.io, npm with provenance, PyPI, Homebrew tap, and Official MCP Registry via GitHub OIDC), and dual Grade A / defect-detection HTML dashboard previews.
 - **Future:** Optional serverless GitHub App (Cloudflare Workers Rust/WASM) if community demand warrants it.
 
 ---
@@ -521,6 +531,10 @@ python3 -m unittest discover -s packaging/pypi/tests -v
 ```
 
 Pull requests should follow single-responsibility module boundaries (`pactox-core` pure, `pactox-transport` edge boundary, `pactox-cli` thin wrapper) and include targeted unit and integration tests.
+
+## Support
+
+If `pactox` saves your team time in CI or catches breaking MCP changes before production, you can support ongoing development on [Ko-fi](https://ko-fi.com/jrsimog) or via [PayPal](https://paypal.me/jrsimog).
 
 ## License
 

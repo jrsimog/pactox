@@ -1,17 +1,21 @@
 //! Safety filters and live read-only smoke test execution for MCP tools.
 
+mod conformance;
+mod plan;
+
 use std::time::{Duration, Instant};
 
-use pactox_core::{
-    ConformanceObservation, ContractSnapshot, Finding, InitConformanceMeta, OutputSchemaCheck,
-    ProbeOutcome, ToolContract, evaluate_conformance,
-};
+use pactox_core::{ContractSnapshot, Finding, InitConformanceMeta, OutputSchemaCheck};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::error::TransportError;
 use crate::http::{HttpConfig, HttpMcpSession};
 use crate::stdio::{StdioConfig, StdioSession, attach_stderr};
+
+use conformance::run_conformance_probes;
+use plan::select_target_tools;
+pub use plan::{build_safe_smoke_arguments, select_safe_smoke_tools};
 
 /// Execution outcome for a single MCP tool during live smoke testing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -39,8 +43,6 @@ pub struct SmokeToolResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
-
-const UNKNOWN_PROBE_TOOL: &str = "__pactox_nonexistent_tool__";
 
 /// Execution toggles controlling read-only filtering and conformance probes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,64 +80,6 @@ pub struct SmokeReport {
     /// Runtime conformance and error-leakage findings when `check_conformance` is enabled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conformance_findings: Vec<Finding>,
-}
-
-/// Selects only tools explicitly annotated with `readOnlyHint: true` and not `destructiveHint: true`.
-#[must_use]
-pub fn select_safe_smoke_tools(snapshot: &ContractSnapshot) -> Vec<&ToolContract> {
-    snapshot
-        .tools
-        .iter()
-        .filter(|tool| {
-            tool.annotations.as_ref().is_some_and(|ann| {
-                ann.read_only_hint == Some(true) && ann.destructive_hint != Some(true)
-            })
-        })
-        .collect()
-}
-
-/// Builds safe arguments for a smoke invocation without inventing arbitrary values.
-///
-/// Returns `Ok(object)` when every required parameter provides a schema `const` or `default`,
-/// or when the tool has no required parameters. Returns `Err(missing_keys)` otherwise.
-pub fn build_safe_smoke_arguments(tool: &ToolContract) -> Result<Value, Vec<String>> {
-    let required = tool
-        .input_schema
-        .get("required")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-
-    let mut args = Map::new();
-    let properties = tool
-        .input_schema
-        .get("properties")
-        .and_then(Value::as_object);
-    let mut missing = Vec::new();
-
-    for key in required {
-        let prop = properties.and_then(|map| map.get(&key));
-        if let Some(val) = prop
-            .and_then(|schema| schema.get("const").or_else(|| schema.get("default")))
-            .cloned()
-        {
-            args.insert(key, val);
-        } else {
-            missing.push(key);
-        }
-    }
-
-    if missing.is_empty() {
-        Ok(Value::Object(args))
-    } else {
-        Err(missing)
-    }
 }
 
 /// Executes live read-only smoke calls over `stdio` using a dedicated single-threaded runtime.
@@ -289,7 +233,7 @@ pub async fn run_http_smoke_with_options_async(
     result
 }
 
-trait SmokeCaller {
+pub(super) trait SmokeCaller {
     async fn call_tool(
         &mut self,
         name: &str,
@@ -393,179 +337,6 @@ async fn execute_smoke_calls<C: SmokeCaller>(
     build_smoke_report(snapshot.server.name.clone(), results, conformance_findings)
 }
 
-async fn run_conformance_probes<C: SmokeCaller>(
-    caller: &mut C,
-    snapshot: &ContractSnapshot,
-    smoke_results: &[SmokeToolResult],
-    output_checks: Vec<OutputSchemaCheck>,
-) -> Vec<Finding> {
-    let mut error_messages = Vec::new();
-    for item in smoke_results {
-        if item.status == SmokeStatus::Failed
-            && let Some(msg) = &item.message
-        {
-            error_messages.push((format!("tool:{}", item.tool), msg.clone()));
-        }
-    }
-
-    let empty_args = Value::Object(Map::new());
-    let unknown_outcome =
-        classify_probe_outcome(caller.call_tool(UNKNOWN_PROBE_TOOL, &empty_args).await);
-    record_probe_error("server:unknown_tool", &unknown_outcome, &mut error_messages);
-
-    let invalid_args = match find_invalid_args_probe(snapshot) {
-        Some((tool_name, bad_args)) => {
-            let outcome = classify_probe_outcome(caller.call_tool(&tool_name, &bad_args).await);
-            record_probe_error(&format!("tool:{tool_name}"), &outcome, &mut error_messages);
-            Some((tool_name, outcome))
-        }
-        None => None,
-    };
-
-    let ping_outcome = classify_ping_outcome(caller.ping().await);
-    record_probe_error("server:ping", &ping_outcome, &mut error_messages);
-
-    evaluate_conformance(&ConformanceObservation {
-        unknown_tool: Some(unknown_outcome),
-        invalid_args,
-        error_messages,
-        ping: Some(ping_outcome),
-        init_meta: Some(caller.init_meta()),
-        output_checks,
-    })
-}
-
-fn classify_ping_outcome(result: Result<Option<Value>, TransportError>) -> ProbeOutcome {
-    match result {
-        Ok(None) => ProbeOutcome::RejectedJsonRpc {
-            code: -32601,
-            message: "method not found".to_string(),
-        },
-        Ok(Some(Value::Object(map))) => {
-            if map.get("isError").and_then(Value::as_bool) == Some(true) {
-                ProbeOutcome::RejectedToolError {
-                    message: extract_error_message(&Value::Object(map)),
-                }
-            } else {
-                ProbeOutcome::Accepted {
-                    preview: "{}".to_string(),
-                }
-            }
-        }
-        Ok(Some(_)) => ProbeOutcome::TransportFailure {
-            message: "MCP `ping` returned non-object result".to_string(),
-        },
-        Err(TransportError::RpcError { code, message, .. }) => {
-            ProbeOutcome::RejectedJsonRpc { code, message }
-        }
-        Err(err) => ProbeOutcome::TransportFailure {
-            message: err.to_string(),
-        },
-    }
-}
-
-fn classify_probe_outcome(result: Result<Option<Value>, TransportError>) -> ProbeOutcome {
-    match result {
-        Ok(None) => ProbeOutcome::RejectedJsonRpc {
-            code: -32601,
-            message: "method not found".to_string(),
-        },
-        Ok(Some(payload)) => {
-            if payload.get("isError").and_then(Value::as_bool) == Some(true) {
-                ProbeOutcome::RejectedToolError {
-                    message: extract_error_message(&payload),
-                }
-            } else {
-                ProbeOutcome::Accepted {
-                    preview: "unexpected non-error tool result".to_string(),
-                }
-            }
-        }
-        Err(TransportError::RpcError { code, message, .. }) => {
-            ProbeOutcome::RejectedJsonRpc { code, message }
-        }
-        Err(err) => ProbeOutcome::TransportFailure {
-            message: err.to_string(),
-        },
-    }
-}
-
-fn record_probe_error(
-    target: &str,
-    outcome: &ProbeOutcome,
-    error_messages: &mut Vec<(String, String)>,
-) {
-    match outcome {
-        ProbeOutcome::RejectedJsonRpc { message, .. }
-        | ProbeOutcome::RejectedToolError { message }
-        | ProbeOutcome::TransportFailure { message } => {
-            error_messages.push((target.to_string(), message.clone()));
-        }
-        ProbeOutcome::Accepted { .. } | _ => {}
-    }
-}
-
-fn find_invalid_args_probe(snapshot: &ContractSnapshot) -> Option<(String, Value)> {
-    for tool in select_safe_smoke_tools(snapshot) {
-        let Some(required) = tool.input_schema.get("required").and_then(Value::as_array) else {
-            continue;
-        };
-        let Some(properties) = tool
-            .input_schema
-            .get("properties")
-            .and_then(Value::as_object)
-        else {
-            continue;
-        };
-
-        for req_val in required {
-            let Some(req_key) = req_val.as_str() else {
-                continue;
-            };
-            let Some(prop_schema) = properties.get(req_key) else {
-                continue;
-            };
-            let Some(bad_value) = mismatched_value_for_schema(prop_schema) else {
-                continue;
-            };
-            let mut args = Map::new();
-            for other_val in required {
-                if let Some(other_key) = other_val.as_str()
-                    && other_key != req_key
-                    && let Some(default_val) = properties
-                        .get(other_key)
-                        .and_then(|s| s.get("const").or_else(|| s.get("default")))
-                        .cloned()
-                {
-                    args.insert(other_key.to_string(), default_val);
-                }
-            }
-            args.insert(req_key.to_string(), bad_value);
-            return Some((tool.name.clone(), Value::Object(args)));
-        }
-    }
-    None
-}
-
-fn mismatched_value_for_schema(schema: &Value) -> Option<Value> {
-    let ty = schema.get("type").and_then(Value::as_str)?;
-    match ty {
-        "string" => Some(Value::from(12345)),
-        "integer" | "number" | "boolean" | "array" | "object" => {
-            Some(Value::from("invalid_type_probe"))
-        }
-        _ => None,
-    }
-}
-
-fn select_target_tools(snapshot: &ContractSnapshot, read_only_only: bool) -> Vec<&ToolContract> {
-    if read_only_only {
-        select_safe_smoke_tools(snapshot)
-    } else {
-        snapshot.tools.iter().collect()
-    }
-}
-
 fn classify_tool_call(
     tool_name: &str,
     elapsed_ms: u64,
@@ -604,7 +375,7 @@ fn classify_tool_call(
     }
 }
 
-fn extract_error_message(payload: &Value) -> String {
+pub(super) fn extract_error_message(payload: &Value) -> String {
     payload
         .get("content")
         .and_then(Value::as_array)
@@ -650,12 +421,13 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::Duration;
 
+    use pactox_core::{ProbeOutcome, ServerIdentity, ToolAnnotations, ToolContract};
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    use super::conformance::{UNKNOWN_PROBE_TOOL, classify_ping_outcome};
     use super::*;
-    use pactox_core::{ServerIdentity, ToolAnnotations};
 
     #[test]
     fn only_selects_explicit_read_only_tools() {

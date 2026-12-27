@@ -18,7 +18,7 @@ body{margin:0;padding:24px;background:var(--bg);color:var(--text);font-family:ui
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px}
 .metric-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
-.metric-val{font-size:1.75rem;font-weight:800;margin-top:4px}
+.metric-val{font-size:clamp(1.25rem,2vw,1.6rem);font-weight:800;margin-top:4px;white-space:nowrap}
 .filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .btn{background:#17272c;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:.82rem}
 .btn[aria-pressed="true"]{background:var(--accent);color:#0b1316;border-color:var(--accent);font-weight:700}

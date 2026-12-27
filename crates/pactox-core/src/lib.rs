@@ -21,6 +21,7 @@ pub mod report;
 pub mod rules;
 pub mod score;
 pub mod security;
+mod text_hygiene;
 pub mod tokens;
 
 pub use autofix::{AppliedFix, FixReport, autofix_snapshot};

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pactox"
-version = "0.3.1"
+version = "0.3.2"
 description = "All-in-one Rust auditor for MCP contracts, multi-LLM schema compatibility, token budgets, and surface security."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -40,6 +40,7 @@ pactox = "pactox.cli:main"
 Homepage = "https://jrsimog.github.io/pactox/"
 Repository = "https://github.com/jrsimog/pactox"
 Issues = "https://github.com/jrsimog/pactox/issues"
+Funding = "https://ko-fi.com/jrsimog"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pactox"]

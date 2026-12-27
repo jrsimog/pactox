@@ -67,4 +67,5 @@ On first run, this wrapper downloads the pinned release archive matching the pac
 - Repository: https://github.com/jrsimog/pactox
 - Documentation: https://jrsimog.github.io/pactox/
 - GitHub Marketplace: https://github.com/marketplace/actions/pactox
+- Support: https://ko-fi.com/jrsimog | https://paypal.me/jrsimog
 - License: MIT OR Apache-2.0

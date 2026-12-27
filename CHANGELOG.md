@@ -4,6 +4,19 @@ All notable changes to `pactox` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-27
+
+### Added
+
+- Automated post-release publishing jobs in `.github/workflows/release.yml` for `crates.io`, `npm` (with `--provenance`), `PyPI` (Trusted Publishing OIDC or API token), `jrsimog/homebrew-tap`, and the Official MCP Registry (`mcp-publisher` via GitHub OIDC with SHA-256 checksum verification).
+- Clean `100/100 (Grade A)` self-audit HTML dashboard preview (`docs/assets/dashboard-clean.png`) alongside the `pactox demo` defect-catching preview in `README.md`.
+
+### Changed
+
+- Modularized internal implementation across `pactox-core` (`diff/`, `autofix/`, `security/`, shared `text_hygiene.rs`), `pactox-transport` (`http/`, `stdio/`, `smoke/`, `ai/`), and `pactox-cli` (`commands/`, `lsp/`, `mcp_server/`, `fs_atomic.rs`), keeping every production module under 450 lines while preserving 100% of public APIs and CLI behavior.
+- Upgraded `pactox scan --mcp-config` to run multi-server captures with bounded concurrency (4 concurrent captures on a single `tokio` runtime via `Semaphore` and `JoinSet`) while preserving deterministic server ordering.
+- Extended atomic file writes (`create_new`, `flush`, `sync_all`, `rename`) to `pactox snapshot` via `fs_atomic.rs`, switched `pactox smoke --format` to an exhaustive `SmokeFormat` enum, and added injectable environment lookup (`expand_env_placeholders_with`) in `mcp_config.rs`.
+
 ## [0.3.1] - 2026-12-27
 
 ### Added
@@ -77,6 +90,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Canonical SHA-256 `mcp.lock.json` lockfiles, recursive breaking-change diffs with SemVer advice, multi-LLM schema compatibility checks (including opt-in `openai-strict`), token budget ceilings and PR deltas, invisible Unicode/ANSI/`ToolAnnotations` checks, and 17 deterministic rules.
 - Terminal, sanitized Markdown, JSON, and SARIF 2.1.0 reporters, Criterion microbenchmarks, composite GitHub Action (`action.yml`), multi-OS CI, 5-target release pipeline with `SHA256SUMS` and SLSA provenance, and GitHub Pages landing site.
 
+[0.3.2]: https://github.com/jrsimog/pactox/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/jrsimog/pactox/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jrsimog/pactox/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jrsimog/pactox/compare/v0.1.0...v0.2.0

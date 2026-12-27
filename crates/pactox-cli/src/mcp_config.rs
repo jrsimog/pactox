@@ -158,6 +158,14 @@ fn parse_string_map(
 }
 
 fn expand_env_placeholders(input: &str) -> String {
+    expand_env_placeholders_with(input, |name| std::env::var(name).ok())
+}
+
+/// Expands `${VAR}` and `${env:VAR}` placeholders using the supplied lookup closure.
+pub(crate) fn expand_env_placeholders_with<F: Fn(&str) -> Option<String>>(
+    input: &str,
+    lookup: F,
+) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     while let Some(start) = rest.find("${") {
@@ -176,7 +184,7 @@ fn expand_env_placeholders(input: &str) -> String {
         let key_expr = &after_open[..end];
         let var_name = key_expr.strip_prefix("env:").unwrap_or(key_expr);
         if !var_name.is_empty()
-            && let Ok(val) = std::env::var(var_name)
+            && let Some(val) = lookup(var_name)
         {
             out.push_str(&val);
         } else {
@@ -255,5 +263,25 @@ mod tests {
         assert!(parse_mcp_config_str("{}").is_err());
         assert!(parse_mcp_config_str(r#"{"mcpServers": {"bad": {}}}"#).is_err());
         assert!(parse_mcp_config_str(r#"{"mcpServers": {"bad": {"type": "http"}}}"#).is_err());
+    }
+
+    #[test]
+    fn expands_placeholders_deterministically_with_lookup_map() {
+        let mut vars = BTreeMap::new();
+        vars.insert("API_TOKEN".to_string(), "tok-123".to_string());
+        vars.insert("HOST".to_string(), "mcp.local".to_string());
+
+        let expanded = expand_env_placeholders_with(
+            "https://${HOST}/v1?auth=${env:API_TOKEN}&missing=${UNKNOWN}&prefix=${OPEN_${HOST}&tail=${UNCLOSED",
+            |name| vars.get(name).cloned(),
+        );
+        assert_eq!(
+            expanded,
+            "https://mcp.local/v1?auth=tok-123&missing=${UNKNOWN}&prefix=${OPEN_mcp.local&tail=${UNCLOSED"
+        );
+        assert_eq!(
+            expand_env_placeholders_with("${}${env:}", |name| vars.get(name).cloned()),
+            "${}${env:}"
+        );
     }
 }
