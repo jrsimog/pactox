@@ -125,14 +125,33 @@ pactox mcp
 pactox lsp
 ```
 
-To register `pactox mcp` inside Claude Code, Cursor, or VS Code (`.mcp.json`):
+**One-Click Install `pactox mcp` in VS Code**
+
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=pactox&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22pactox%22%2C%22mcp%22%5D%7D)
+[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_Server-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=pactox&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22pactox%22%2C%22mcp%22%5D%7D)
+
+Or configure `.vscode/mcp.json` manually:
+
+```json
+{
+  "servers": {
+    "pactox": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "pactox", "mcp"]
+    }
+  }
+}
+```
+
+To register `pactox mcp` inside Claude Code, Claude Desktop, or Cursor (`.mcp.json`):
 
 ```json
 {
   "mcpServers": {
     "pactox": {
-      "command": "pactox",
-      "args": ["mcp"]
+      "command": "npx",
+      "args": ["-y", "pactox", "mcp"]
     }
   }
 }
