@@ -1,7 +1,7 @@
 <div align="center">
 
 <p align="center">
-  <img src="docs/assets/logo.png" alt="pactox logo" width="220" />
+  <img src="https://raw.githubusercontent.com/jrsimog/pactox/main/docs/assets/logo.png" alt="pactox logo" width="220" />
 </p>
 
 # pactox

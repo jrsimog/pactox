@@ -1,0 +1,42 @@
+name: Feature or rule request
+description: Propose a new PX-* audit rule, LLM target, transport capability, or CI integration
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Area
+      options:
+        - New audit rule (breaking / compatibility / tokens / security / annotations / conformance)
+        - Multi-LLM compatibility target
+        - CLI / autofix / HTML dashboard
+        - GitHub Action / SARIF / PR comments
+        - IDE LSP / built-in MCP server
+        - Packaging / distribution
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or gap
+      description: What failure mode, security risk, or developer workflow should this address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Include an example input snapshot/config and the expected finding or output.
+    validations:
+      required: true
+
+  - type: textarea
+    id: false-positives
+    attributes:
+      label: False-positive or offline-first considerations
+      description: Note any edge cases, severity defaults, or impact on deterministic offline execution.
+    validations:
+      required: false

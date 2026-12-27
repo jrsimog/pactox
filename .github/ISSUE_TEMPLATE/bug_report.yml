@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a bug in the CLI, rules engine, transport, LSP, MCP server, or GitHub Action
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please redact any bearer tokens, API keys, or private endpoints before submitting.
+        For security vulnerabilities, use a [private Security Advisory](https://github.com/jrsimog/pactox/security/advisories/new) instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: pactox version
+      description: Output of `pactox --version` (or GitHub Action ref).
+      placeholder: "v0.3.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Execution mode
+      options:
+        - CLI (`pactox check` / `diff` / `snapshot` / `scan` / `smoke` / `fix`)
+        - GitHub Action (`jrsimog/pactox`)
+        - Built-in MCP server (`pactox mcp`)
+        - IDE Language Server (`pactox lsp`)
+        - HTML Dashboard / SARIF output
+        - Packaging / Installer (npm, PyPI, Homebrew, binstall, install.sh)
+    validations:
+      required: true
+
+  - type: input
+    id: rule
+    attributes:
+      label: Related rule ID (if applicable)
+      placeholder: "PX-CMP-002, PX-SEC-004, PX-CONF-006..."
+    validations:
+      required: false
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Command, `.pactox.toml`, workflow YAML, or minimal `mcp.lock.json` snippet.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual behavior
+      description: Describe what `pactox` should have reported or exited with, and what actually happened.
+    validations:
+      required: true
