@@ -21,6 +21,38 @@ pip install pactox
 pactox --version
 ```
 
+## Use as an MCP Server (`pactox mcp`)
+
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect/mcp/install?name=pactox&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22pactox%22%2C%22mcp%22%5D%7D)
+[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_Server-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=pactox&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22pactox%22%2C%22mcp%22%5D%7D)
+
+VS Code (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "pactox": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["pactox", "mcp"]
+    }
+  }
+}
+```
+
+Claude Code, Claude Desktop, or Cursor (`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "pactox": {
+      "command": "uvx",
+      "args": ["pactox", "mcp"]
+    }
+  }
+}
+```
+
 ## Security
 
 On first run, this wrapper downloads the pinned release archive matching the package version from `https://github.com/jrsimog/pactox/releases`, validates every redirect host over HTTPS, verifies the SHA-256 checksum against `SHA256SUMS` using constant-time comparison, safely extracts only the `pactox` binary, and executes it directly.

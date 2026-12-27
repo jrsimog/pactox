@@ -4,6 +4,24 @@ All notable changes to `pactox` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-27
+
+### Added
+
+- One-click VS Code and VS Code Insiders MCP installation links plus dedicated `.vscode/mcp.json` (`servers`) configuration across `README.md`, `docs/index.html`, `packaging/npm/README.md`, and `packaging/pypi/README.md`.
+- Interactive HTML dashboard preview (`docs/assets/dashboard-preview.png`) and live production dogfooding proof link (`jrsimog/whatsapp-mcp-rs` PR #9) in `README.md`.
+- Community health and sponsorship files (`CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, structured `.github/ISSUE_TEMPLATE/*`, `.github/FUNDING.yml`) reaching 100% GitHub Community Health.
+
+### Changed
+
+- `pactox init --github-workflow` now derives the pinned `jrsimog/pactox@v<version>` tag directly from `CARGO_PKG_VERSION` instead of a hardcoded version string.
+- Converted all asset and repository links in `README.md` to absolute URLs for clean rendering on `crates.io`, `npmjs.com`, and external registries.
+- Added `npm` and `PyPI` badges plus `npx` and `uvx` installation commands to `README.md` and `docs/index.html`, and refreshed the 1280x640 Social Preview card (`docs/assets/og-card.png`).
+
+### Fixed
+
+- Prevented `PX-*` rule IDs and severity badges from wrapping across lines inside generated offline HTML dashboards (`crates/pactox-core/src/html.rs`).
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
@@ -59,6 +77,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Canonical SHA-256 `mcp.lock.json` lockfiles, recursive breaking-change diffs with SemVer advice, multi-LLM schema compatibility checks (including opt-in `openai-strict`), token budget ceilings and PR deltas, invisible Unicode/ANSI/`ToolAnnotations` checks, and 17 deterministic rules.
 - Terminal, sanitized Markdown, JSON, and SARIF 2.1.0 reporters, Criterion microbenchmarks, composite GitHub Action (`action.yml`), multi-OS CI, 5-target release pipeline with `SHA256SUMS` and SLSA provenance, and GitHub Pages landing site.
 
+[0.3.1]: https://github.com/jrsimog/pactox/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jrsimog/pactox/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jrsimog/pactox/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jrsimog/pactox/releases/tag/v0.1.0

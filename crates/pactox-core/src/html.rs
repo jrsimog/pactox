@@ -26,7 +26,8 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border);vertical-align:top}
 th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em;background:#0d171a;padding:2px 5px;border-radius:4px}
-.sev{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.75rem;font-weight:700;text-transform:uppercase}
+.sev{display:inline-block;padding:2px 8px;border-radius:4px;font-size:.75rem;font-weight:700;text-transform:uppercase;white-space:nowrap}
+.nowrap{white-space:nowrap}
 .sev-critical{background:#471d1d;color:#ff9b95}
 .sev-high{background:#452719;color:#ffb488}
 .sev-medium{background:#3d3217;color:#f5ce74}
@@ -246,7 +247,7 @@ fn write_findings_section(out: &mut String, findings: &[Finding]) {
     for f in findings {
         let _ = writeln!(
             out,
-            "<tr data-sev=\"{}\"><td><span class=\"sev sev-{}\">{}</span></td><td><code>{}</code></td><td>{}</td><td><code>{}</code></td><td>{}</td></tr>",
+            "<tr data-sev=\"{}\"><td class=\"nowrap\"><span class=\"sev sev-{}\">{}</span></td><td class=\"nowrap\"><code>{}</code></td><td>{}</td><td><code>{}</code></td><td>{}</td></tr>",
             f.severity,
             f.severity,
             f.severity,

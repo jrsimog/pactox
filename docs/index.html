@@ -45,7 +45,7 @@
         "name": "pactox",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS, Windows",
-        "softwareVersion": "0.3.0",
+        "softwareVersion": "0.3.1",
         "programmingLanguage": "Rust",
         "isAccessibleForFree": true,
         "offers": {
@@ -56,7 +56,7 @@
         "license": "https://github.com/jrsimog/pactox/blob/main/LICENSE-MIT",
         "url": "https://jrsimog.github.io/pactox/",
         "codeRepository": "https://github.com/jrsimog/pactox",
-        "downloadUrl": "https://github.com/jrsimog/pactox/releases/tag/v0.3.0",
+        "downloadUrl": "https://github.com/jrsimog/pactox/releases/tag/v0.3.1",
         "image": "https://jrsimog.github.io/pactox/assets/og-card.png",
         "description": "Offline Rust 2024 auditor for Model Context Protocol (MCP) servers featuring 27 built-in rules plus custom TOML rules, live stdio and Streamable HTTP/SSE capture, multi-server mcp.json scanning, deterministic autofix, IDE LSP, interactive HTML dashboards, runtime conformance probes, opt-in BYOK semantic AI audit, built-in read-only pactox mcp server, breaking-change diffs with SemVer advice, multi-LLM JSON Schema compatibility, PR token budgets, sticky PR comments, and SARIF 2.1.0 CI gates.",
         "featureList": [
@@ -149,7 +149,7 @@
           </picture>
           <span>pactox</span>
         </a>
-        <a class="brand-ver" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0">v0.3.0</a>
+        <a class="brand-ver" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1">v0.3.1</a>
       </div>
 
       <nav class="nav-controls" aria-label="Primary">
@@ -221,8 +221,8 @@
 
               <div class="hero-actions">
                 <a class="btn btn-primary" href="#setup">30-Second Setup</a>
-                <a class="btn btn-ghost" href="#proof">Live PR #9 Proof</a>
-                <a class="btn-link" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0">Releases v0.3.0 →</a>
+                <a class="btn btn-ghost" href="https://vscode.dev/redirect/mcp/install?name=pactox&amp;config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22pactox%22%2C%22mcp%22%5D%7D">Install MCP in VS Code</a>
+                <a class="btn-link" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1">Releases v0.3.1 →</a>
               </div>
 
               <div class="copy-inline">
@@ -838,7 +838,7 @@ Note: `@mentions` wrapped in ticks, HTML escaped, pipes neutralized.</code></pre
             <div class="setup-copy">
               <p class="setup-num">01</p>
               <h3>Lock your contract.</h3>
-              <p>Install with the SHA-256 verified shell installer (<code>install.sh</code> or <code>install.ps1</code>, no Rust required), <code>crates.io</code>, <code>cargo binstall pactox</code>, <code>brew install jrsimog/tap/pactox</code>, or <code>ghcr.io/jrsimog/pactox:0.3.0</code>, generate <code>.pactox.toml</code> and <code>.github/workflows/pactox.yml</code>, then capture your canonical SHA-256 baseline over live <code>stdio</code> or <code>--http</code>.</p>
+              <p>Run instantly via <code>npx -y pactox</code> or <code>uvx pactox</code>, install with the SHA-256 verified shell installer (<code>install.sh</code> or <code>install.ps1</code>, no Rust required), <code>crates.io</code>, <code>cargo binstall pactox</code>, <code>brew install jrsimog/tap/pactox</code>, or <code>ghcr.io/jrsimog/pactox:0.3.1</code>, then generate <code>.pactox.toml</code> and capture your canonical SHA-256 baseline over live <code>stdio</code> or <code>--http</code>.</p>
               <div class="setup-chips">
                 <span class="setup-chip">No backend</span>
                 <span class="setup-chip">Live stdio</span>
@@ -858,8 +858,8 @@ Note: `@mentions` wrapped in ticks, HTML escaped, pipes neutralized.</code></pre
                   <span class="copy-live" role="status" aria-live="polite"></span>
                 </div>
               </div>
-              <pre role="region" aria-label="Step 1 install and lockfile commands" tabindex="0"><code id="cmd-step1">curl -fsSL https://jrsimog.github.io/pactox/install.sh | sh
-pactox demo
+              <pre role="region" aria-label="Step 1 install and lockfile commands" tabindex="0"><code id="cmd-step1">npx -y pactox demo            # or: uvx pactox demo
+curl -fsSL https://jrsimog.github.io/pactox/install.sh | sh
 pactox init --github-workflow
 pactox snapshot --stdio "./target/release/my-mcp-server mcp"</code></pre>
             </div>
@@ -869,7 +869,7 @@ pactox snapshot --stdio "./target/release/my-mcp-server mcp"</code></pre>
             <div class="setup-copy">
               <p class="setup-num">02</p>
               <h3>Pin the GitHub Action.</h3>
-              <p>Use <code>jrsimog/pactox@v0.3.0</code> (or pin the full 40-char commit SHA of <code>v0.3.0</code>; <code>version: auto</code> resolves the matching release from <code>Cargo.toml</code> automatically) and upload <code>pactox.sarif</code> to GitHub Code Scanning.</p>
+              <p>Use <code>jrsimog/pactox@v0.3.1</code> (or pin the full 40-char commit SHA of <code>v0.3.1</code>; <code>version: auto</code> resolves the matching release from <code>Cargo.toml</code> automatically) and upload <code>pactox.sarif</code> to GitHub Code Scanning.</p>
               <div class="setup-chips">
                 <span class="setup-chip">SHA pinned</span>
                 <span class="setup-chip">SHA256SUMS</span>
@@ -893,7 +893,7 @@ pactox snapshot --stdio "./target/release/my-mcp-server mcp"</code></pre>
   security-events: write
 
 steps:
-  - uses: jrsimog/pactox@v0.3.0
+  - uses: jrsimog/pactox@v0.3.1
     with:
       stdio: './target/release/my-mcp-server mcp'
       sarif-output: pactox.sarif
@@ -1005,7 +1005,7 @@ check_conformance = false</code></pre>
                 <tr><th scope="row" data-label="Input"><code>html-output</code></th><td data-label="Default"><code>""</code></td><td data-label="Description">Optional output path for an offline interactive HTML dashboard</td></tr>
                 <tr><th scope="row" data-label="Input"><code>comment</code></th><td data-label="Default"><code>false</code></td><td data-label="Description">Set <code>true</code> to post or update a sanitized sticky PR comment (requires <code>pull-requests: write</code>)</td></tr>
                 <tr><th scope="row" data-label="Input"><code>github-token</code></th><td data-label="Default"><code>github.token</code></td><td data-label="Description">Token used when <code>comment</code> is enabled</td></tr>
-                <tr><th scope="row" data-label="Input"><code>version</code></th><td data-label="Default"><code>auto</code></td><td data-label="Description">Release tag matching pinned ref or <code>Cargo.toml</code>, or explicit tag like <code>v0.3.0</code></td></tr>
+                <tr><th scope="row" data-label="Input"><code>version</code></th><td data-label="Default"><code>auto</code></td><td data-label="Description">Release tag matching pinned ref or <code>Cargo.toml</code>, or explicit tag like <code>v0.3.1</code></td></tr>
               </tbody>
             </table>
           </div>
@@ -1067,11 +1067,11 @@ check_conformance = false</code></pre>
         <div class="ref-block" id="releases">
           <h3 class="display-md">5 Static Release Targets (<code>SHA256SUMS</code> + SLSA)</h3>
           <div class="target-grid">
-            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0"><strong>Linux x86_64</strong><span>x86_64-unknown-linux-gnu.tar.gz</span></a>
-            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0"><strong>Linux ARM64</strong><span>aarch64-unknown-linux-gnu.tar.gz</span></a>
-            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0"><strong>macOS Apple Silicon</strong><span>aarch64-apple-darwin.tar.gz</span></a>
-            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0"><strong>macOS Intel</strong><span>x86_64-apple-darwin.tar.gz</span></a>
-            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0"><strong>Windows x86_64</strong><span>x86_64-pc-windows-msvc.zip</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1"><strong>Linux x86_64</strong><span>x86_64-unknown-linux-gnu.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1"><strong>Linux ARM64</strong><span>aarch64-unknown-linux-gnu.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1"><strong>macOS Apple Silicon</strong><span>aarch64-apple-darwin.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1"><strong>macOS Intel</strong><span>x86_64-apple-darwin.tar.gz</span></a>
+            <a class="target-chip" href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1"><strong>Windows x86_64</strong><span>x86_64-pc-windows-msvc.zip</span></a>
           </div>
         </div>
 
@@ -1134,7 +1134,7 @@ check_conformance = false</code></pre>
             </picture>
             <span>pactox</span>
           </a>
-          <p class="footer-note">Offline-first Rust 2024 auditor (v0.3.0) for Model Context Protocol contracts, multi-server configs, runtime conformance, token budgets, and security.</p>
+          <p class="footer-note">Offline-first Rust 2024 auditor (v0.3.1) for Model Context Protocol contracts, multi-server configs, runtime conformance, token budgets, and security.</p>
         </div>
 
         <div class="footer-col">
@@ -1163,12 +1163,15 @@ check_conformance = false</code></pre>
             <li><a href="https://github.com/jrsimog/pactox">GitHub</a></li>
             <li><a href="https://github.com/marketplace/actions/pactox">GitHub Marketplace</a></li>
             <li><a href="https://crates.io/crates/pactox">crates.io</a></li>
+            <li><a href="https://www.npmjs.com/package/pactox">npm</a></li>
+            <li><a href="https://pypi.org/project/pactox/">PyPI</a></li>
             <li><a href="https://github.com/jrsimog/homebrew-tap">Homebrew Tap</a></li>
             <li><a href="https://github.com/jrsimog/pactox/pkgs/container/pactox">GHCR Container</a></li>
-            <li><a href="https://github.com/jrsimog/pactox/releases/tag/v0.3.0">Releases v0.3.0</a></li>
+            <li><a href="https://github.com/jrsimog/pactox/releases/tag/v0.3.1">Releases v0.3.1</a></li>
             <li><a href="https://github.com/jrsimog/pactox/blob/main/CHANGELOG.md">Changelog</a></li>
             <li><a href="https://scorecard.dev/viewer/?uri=github.com/jrsimog/pactox">OpenSSF Scorecard</a></li>
             <li><a href="https://github.com/jrsimog/whatsapp-mcp-rs/pull/9">whatsapp-mcp-rs PR #9</a></li>
+            <li><a href="https://ko-fi.com/jrsimog">Support on Ko-fi</a></li>
             <li><a href="https://github.com/jrsimog/pactox/issues">Issues</a></li>
             <li><a href="https://github.com/jrsimog/pactox/security">Security</a></li>
           </ul>

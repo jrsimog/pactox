@@ -14,15 +14,17 @@ All-in-one Rust auditor for **Model Context Protocol (MCP)** servers: live `stdi
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jrsimog/pactox/badge)](https://scorecard.dev/viewer/?uri=github.com/jrsimog/pactox)
 [![Release](https://img.shields.io/github/v/release/jrsimog/pactox?include_prereleases&sort=semver)](https://github.com/jrsimog/pactox/releases)
 [![Crates.io](https://img.shields.io/crates/v/pactox.svg)](https://crates.io/crates/pactox)
+[![npm](https://img.shields.io/npm/v/pactox.svg?logo=npm&logoColor=white)](https://www.npmjs.com/package/pactox)
+[![PyPI](https://img.shields.io/pypi/v/pactox.svg?logo=pypi&logoColor=white)](https://pypi.org/project/pactox/)
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-pactox-2088FF.svg?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/pactox)
 [![GHCR](https://img.shields.io/badge/ghcr.io-pactox-2496ED.svg?logo=docker&logoColor=white)](https://github.com/jrsimog/pactox/pkgs/container/pactox)
 [![Docs](https://img.shields.io/badge/docs-github%20pages-cc5028.svg)](https://jrsimog.github.io/pactox/)
 [![Rust MSRV](https://img.shields.io/badge/MSRV-1.95%20%7C%20Edition%202024-orange.svg?logo=rust)](https://www.rust-lang.org/)
-[![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](./LICENSE-MIT)
-[![Security Policy](https://img.shields.io/badge/unsafe-forbid-success.svg)](./Cargo.toml)
+[![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](https://github.com/jrsimog/pactox/blob/main/LICENSE-MIT)
+[![Security Policy](https://img.shields.io/badge/unsafe-forbid-success.svg)](https://github.com/jrsimog/pactox/blob/main/Cargo.toml)
 [![Offline First](https://img.shields.io/badge/server%20cost-%240%20%7C%20offline--first-brightgreen.svg)](#security-and-privacy)
 
-[30-Second Setup](#30-second-setup) · [Customize for Your Repo](#customize-for-your-repository) · [See It In Action](#see-it-in-action) · [Architecture](#architecture) · [Rule Catalog](#rule-catalog) · [Roadmap](#roadmap) · [Changelog](./CHANGELOG.md)
+[30-Second Setup](#30-second-setup) · [Customize for Your Repo](#customize-for-your-repository) · [See It In Action](#see-it-in-action) · [Architecture](#architecture) · [Rule Catalog](#rule-catalog) · [Roadmap](#roadmap) · [Changelog](https://github.com/jrsimog/pactox/blob/main/CHANGELOG.md)
 
 </div>
 
@@ -62,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jrsimog/pactox@v0.3.0
+      - uses: jrsimog/pactox@v0.3.1
         with:
           stdio: './target/release/my-mcp-server mcp'
 ```
@@ -73,9 +75,17 @@ The Action also supports `http` and `headers` for remote MCP endpoints, plus `co
 
 ### Install Locally
 
-Install with a single shell command (no Rust toolchain required, SHA-256 verified), from `crates.io`, `cargo-binstall`, Homebrew, GHCR, or download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS` and SLSA provenance) from [GitHub Releases](https://github.com/jrsimog/pactox/releases):
+Run immediately via `npx` or `uvx`, install with a single shell command (no Rust toolchain required, SHA-256 verified), from `crates.io`, `cargo-binstall`, Homebrew, GHCR, or download a prebuilt static binary for Linux, macOS, or Windows (with `SHA256SUMS` and SLSA provenance) from [GitHub Releases](https://github.com/jrsimog/pactox/releases):
 
 ```bash
+# Node.js (zero-install via npx or global npm)
+npx -y pactox demo
+npm install -g pactox
+
+# Python (zero-install via uvx or pip)
+uvx pactox demo
+pip install pactox
+
 # Shell installer (Linux & macOS, SHA-256 verified)
 curl -fsSL https://jrsimog.github.io/pactox/install.sh | sh
 
@@ -92,10 +102,10 @@ cargo binstall pactox
 brew install jrsimog/tap/pactox
 
 # Minimal distroless container (multi-arch linux/amd64, linux/arm64)
-docker pull ghcr.io/jrsimog/pactox:0.3.0
+docker pull ghcr.io/jrsimog/pactox:0.3.1
 ```
 
-You can also install from the [GitHub Marketplace Action](https://github.com/marketplace/actions/pactox) or build the container locally from [`Dockerfile`](./Dockerfile).
+You can also install from the [GitHub Marketplace Action](https://github.com/marketplace/actions/pactox) or build the container locally from [`Dockerfile`](https://github.com/jrsimog/pactox/blob/main/Dockerfile).
 
 ### Multi-Server Scan, Conformance, Autofix, IDE LSP, HTML Dashboard, and Built-in MCP Server
 
@@ -200,7 +210,7 @@ Action output: `sarif-file` exposes the resolved SARIF 2.1.0 report path for dow
 
 ### Option B: Versioned `.pactox.toml`
 
-Created by `pactox init` (see [`.pactox.example.toml`](./.pactox.example.toml)):
+Created by `pactox init` (see [`.pactox.example.toml`](https://github.com/jrsimog/pactox/blob/main/.pactox.example.toml)):
 
 ```toml
 lockfile = "mcp.lock.json"
@@ -269,6 +279,14 @@ Teams shipping MCP servers face four failure modes that standard unit tests miss
 ---
 
 ## See It In Action
+
+**Live production proof:** See `pactox` running in CI with SARIF 2.1.0 Code Scanning on [`jrsimog/whatsapp-mcp-rs` PR #9](https://github.com/jrsimog/whatsapp-mcp-rs/pull/9) (auditing an 87-tool Rust MCP server).
+
+### Offline Interactive HTML Dashboard (`pactox demo --format html`)
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/jrsimog/pactox/main/docs/assets/dashboard-preview.png" alt="pactox offline interactive HTML dashboard showing score, token cost bars, and filterable findings" width="900" />
+</p>
 
 ### Terminal scorecard
 
@@ -384,7 +402,7 @@ Measured locally with `cargo bench --bench core_benchmarks -- --warm-up-time 1 -
 | `scan_security` | 59.1 µs | 265.6 µs |
 | `full_offline_audit` (diff + compat + budget + security + scorecard + SARIF) | **396.5 µs** | **1.47 ms** |
 
-Runs continuously via [`.github/workflows/bench.yml`](./.github/workflows/bench.yml).
+Runs continuously via [`.github/workflows/bench.yml`](https://github.com/jrsimog/pactox/blob/main/.github/workflows/bench.yml).
 
 ---
 
@@ -474,7 +492,7 @@ Opt-in `--ai-audit` accepts `--ai-provider` values `openai`, `anthropic`, `gemin
 - **XSS-safe offline HTML dashboards:** `--format html` and `--html-out` escape all untrusted fields strictly with zero external CDN requests.
 - **Verified installers and wrappers:** `docs/install.sh`, `docs/install.ps1`, `packaging/npm`, and `packaging/pypi` validate HTTPS GitHub release hosts and verify `SHA256SUMS` before executing the native binary.
 - **Report sanitization:** Markdown summaries neutralize standalone `@mentions`, HTML angle brackets, and table delimiters without invisible Unicode characters.
-- **Vulnerability reporting:** See [`SECURITY.md`](./SECURITY.md) for disclosure instructions and supported versions.
+- **Vulnerability reporting:** See [`SECURITY.md`](https://github.com/jrsimog/pactox/blob/main/SECURITY.md) for disclosure instructions and supported versions.
 
 ---
 
@@ -482,7 +500,8 @@ Opt-in `--ai-audit` accepts `--ai-provider` values `openai`, `anthropic`, `gemin
 
 - **v0.1.0:** Modular Rust 2024 workspace, live `stdio` MCP capture with pagination and timeouts, `pactox init --github-workflow` onboarding, `.pactox.toml` configuration loading, canonical `mcp.lock.json` hashing, recursive `diff` + SemVer (including JSON `semver_bump`/`changes`), multi-LLM compat matrix with opt-in `openai-strict`, token budgets with `warn_per_tool`, Unicode/ANSI/`ToolAnnotations` scanner across all surfaces, Terminal/Markdown/JSON/SARIF 2.1.0 with `driver.rules`, Criterion benchmarks (`bench.yml`), cross-OS GitHub Action (`action.yml`), multi-OS CI, release pipeline (5 targets + `SHA256SUMS` + SLSA provenance), and GitHub Pages.
 - **v0.2.0:** Streamable HTTP and legacy HTTP+SSE live capture (with redirect blocking and same-origin SSE validation), live read-only `smoke --execute`, `Cargo.toml`-based version resolution for SHA-pinned Actions, sanitized sticky PR comments, published on [`crates.io`](https://crates.io/crates/pactox) (`pactox-core`, `pactox-transport`, `pactox`) with `cargo-binstall` metadata, [GitHub Marketplace](https://github.com/marketplace/actions/pactox), Homebrew tap ([`jrsimog/homebrew-tap`](https://github.com/jrsimog/homebrew-tap)), minimal distroless GHCR image (`ghcr.io/jrsimog/pactox:0.2.0`), `SECURITY.md`, and full Apache-2.0 text.
-- **v0.3.0 (Current release):** 27 built-in rules plus declarative custom rules (`--rules`, `PX-CUST-*`), textual tool-poisoning detector (`PX-SEC-004`), multi-server `mcp.json` scanner with cross-server shadowing (`pactox scan --mcp-config`, `PX-SEC-005`), 6 runtime conformance probes (`smoke --execute --conformance`, `PX-CONF-001..006`, exit code `14`), deterministic autofix (`pactox fix`), zero-dependency IDE LSP (`pactox lsp`), self-contained interactive HTML dashboards (`--format html`, `--html-out`), opt-in BYOK semantic AI audit (`--ai-audit`, `PX-AI-001..002`), built-in read-only MCP server (`pactox mcp` + `server.json`), `pactox demo`, OpenSSF Scorecard workflow, SHA-256 verified `install.sh` / `install.ps1` installers, zero-dependency `packaging/npm` and `packaging/pypi` wrappers, and SHA-pinned GitHub Actions.
+- **v0.3.0:** 27 built-in rules plus declarative custom rules (`--rules`, `PX-CUST-*`), textual tool-poisoning detector (`PX-SEC-004`), multi-server `mcp.json` scanner with cross-server shadowing (`pactox scan --mcp-config`, `PX-SEC-005`), 6 runtime conformance probes (`smoke --execute --conformance`, `PX-CONF-001..006`, exit code `14`), deterministic autofix (`pactox fix`), zero-dependency IDE LSP (`pactox lsp`), self-contained interactive HTML dashboards (`--format html`, `--html-out`), opt-in BYOK semantic AI audit (`--ai-audit`, `PX-AI-001..002`), built-in read-only MCP server (`pactox mcp` + `server.json`), `pactox demo`, OpenSSF Scorecard workflow, SHA-256 verified `install.sh` / `install.ps1` installers, zero-dependency `packaging/npm` and `packaging/pypi` wrappers, and SHA-pinned GitHub Actions.
+- **v0.3.1 (Current release):** One-click VS Code / VS Code Insiders MCP install links and `.vscode/mcp.json` docs across GitHub, npm, and PyPI, version-derived `pactox init --github-workflow` template (`CARGO_PKG_VERSION`), single-line `PX-*` rule badges in generated HTML dashboards, absolute README links for external registries, community health files (100% score), and Ko-fi / PayPal sponsorship metadata.
 - **Future:** Optional serverless GitHub App (Cloudflare Workers Rust/WASM) if community demand warrants it.
 
 ---
@@ -507,7 +526,7 @@ Pull requests should follow single-responsibility module boundaries (`pactox-cor
 
 Dual-licensed under either of:
 
-- **MIT License** ([LICENSE-MIT](./LICENSE-MIT))
-- **Apache License, Version 2.0** ([LICENSE-APACHE](./LICENSE-APACHE))
+- **MIT License** ([LICENSE-MIT](https://github.com/jrsimog/pactox/blob/main/LICENSE-MIT))
+- **Apache License, Version 2.0** ([LICENSE-APACHE](https://github.com/jrsimog/pactox/blob/main/LICENSE-APACHE))
 
 at your option.

@@ -272,7 +272,8 @@ fn init_github_workflow_creates_config_and_workflow() {
     assert!(cfg.exists());
     assert!(wf.exists());
     let wf_text = fs::read_to_string(&wf).unwrap();
-    assert!(wf_text.contains("uses: jrsimog/pactox@v0.3.0"));
+    let expected_uses = format!("uses: jrsimog/pactox@v{}", env!("CARGO_PKG_VERSION"));
+    assert!(wf_text.contains(&expected_uses));
     assert!(wf_text.contains("stdio:"));
 }
 
@@ -925,4 +926,251 @@ fn check_ai_audit_works_against_local_openai_compatible_mock() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains("PX-AI-001"));
+}
+
+#[test]
+fn vscode_mcp_json_scan_passes_with_inputs_and_vscode_provider() {
+    let dir = tempdir().unwrap();
+    let vscode_dir = dir.path().join(".vscode");
+    fs::create_dir_all(&vscode_dir).unwrap();
+    let cfg_path = vscode_dir.join("mcp.json");
+    let exe = env!("CARGO_BIN_EXE_pactox");
+
+    let payload = json!({
+        "inputs": [
+            {
+                "type": "promptString",
+                "id": "demo_token",
+                "description": "Optional token placeholder",
+                "password": true
+            }
+        ],
+        "servers": {
+            "pactox": {
+                "type": "stdio",
+                "command": exe,
+                "args": ["mcp"],
+                "env": {
+                    "PACTOX_TOKEN": "${input:demo_token}"
+                }
+            }
+        }
+    });
+    fs::write(&cfg_path, serde_json::to_string_pretty(&payload).unwrap()).unwrap();
+
+    let out = pactox_bin()
+        .args(["scan", "--mcp-config"])
+        .arg(&cfg_path)
+        .args(["--providers", "vscode", "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(parsed["servers"].as_array().unwrap().len(), 1);
+    assert_eq!(parsed["servers"][0]["server_id"], "pactox");
+    assert_eq!(parsed["servers"][0]["server_name"], "pactox");
+    assert_eq!(parsed["servers"][0]["tool_count"], 4);
+    assert_eq!(parsed["overall_scorecard"]["score"], 100);
+    assert_eq!(parsed["overall_scorecard"]["grade"], "A");
+    assert!(
+        parsed["cross_server_findings"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn vscode_mcp_stdio_handshake_negotiates_protocol_and_serves_read_only_tools() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = pactox_bin()
+        .args(["mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let snap_str = serde_json::to_string(&clean_snapshot()).unwrap();
+    let messages = [
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "Visual Studio Code", "version": "1.100.0" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "ping"
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/list",
+            "params": {}
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "explain_rule",
+                "arguments": { "rule_id": "PX-CMP-002" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "audit_snapshot",
+                "arguments": {
+                    "snapshot_json": snap_str,
+                    "providers": ["vscode"]
+                }
+            }
+        }),
+    ];
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for msg in &messages {
+            writeln!(stdin, "{msg}").unwrap();
+        }
+    }
+
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<Value> = stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 5, "unexpected responses: {stdout}");
+
+    assert_eq!(responses[0]["id"], 1);
+    assert_eq!(responses[0]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(responses[0]["result"]["serverInfo"]["name"], "pactox");
+    assert_eq!(
+        responses[0]["result"]["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+
+    assert_eq!(responses[1]["id"], 2);
+    assert_eq!(responses[1]["result"], json!({}));
+
+    let tools = responses[2]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 4);
+    for tool in tools {
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    }
+
+    assert_eq!(responses[3]["id"], 4);
+    assert_eq!(responses[3]["result"]["isError"], false);
+    assert!(
+        responses[3]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("PX-CMP-002")
+    );
+
+    assert_eq!(responses[4]["id"], 5);
+    assert_eq!(responses[4]["result"]["isError"], false);
+    let audit_text = responses[4]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    let audit_json: Value = serde_json::from_str(audit_text).unwrap();
+    assert_eq!(audit_json["scorecard"]["score"], 100);
+}
+
+#[test]
+fn vscode_lsp_accepts_input_placeholders_and_flags_plaintext_secrets() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = pactox_bin()
+        .args(["lsp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let vscode_cfg = serde_json::to_string_pretty(&json!({
+        "inputs": [
+            { "type": "promptString", "id": "api_key", "password": true }
+        ],
+        "servers": {
+            "safe_vscode": {
+                "type": "stdio",
+                "command": "npx",
+                "args": ["-y", "pactox", "mcp"],
+                "env": {
+                    "API_KEY": "${input:api_key}",
+                    "AUTH_TOKEN": "${env:MY_TOKEN}"
+                }
+            },
+            "leaky_vscode": {
+                "type": "http",
+                "url": "https://mcp.example.com/mcp",
+                "headers": {
+                    "Authorization": "Bearer hardcoded-secret"
+                }
+            }
+        }
+    }))
+    .unwrap();
+
+    let mut frames = Vec::new();
+    for msg in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        json!({
+            "jsonrpc":"2.0",
+            "method":"textDocument/didOpen",
+            "params":{"textDocument":{
+                "uri":"file:///workspace/.vscode/mcp.json",
+                "languageId":"json",
+                "version":1,
+                "text": vscode_cfg
+            }}
+        }),
+        json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}),
+        json!({"jsonrpc":"2.0","method":"exit"}),
+    ] {
+        let body = serde_json::to_vec(&msg).unwrap();
+        frames.extend(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+        frames.extend(body);
+    }
+
+    child.stdin.as_mut().unwrap().write_all(&frames).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("PACTOX-SECRET-LITERAL"));
+    assert!(stdout.contains("leaky_vscode"));
+    assert!(!stdout.contains("server `safe_vscode`"));
 }

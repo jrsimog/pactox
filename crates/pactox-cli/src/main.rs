@@ -39,7 +39,8 @@ use crate::source::{
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 
-const STARTER_WORKFLOW: &str = r#"name: MCP Contract Audit
+const STARTER_WORKFLOW: &str = concat!(
+    r#"name: MCP Contract Audit
 
 on:
   pull_request:
@@ -55,7 +56,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run pactox
-        uses: jrsimog/pactox@v0.3.0
+        uses: jrsimog/pactox@v"#,
+    env!("CARGO_PKG_VERSION"),
+    r#"
         with:
           stdio: './target/release/my-mcp-server mcp'
           sarif-output: pactox.sarif
@@ -65,7 +68,8 @@ jobs:
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: pactox.sarif
-"#;
+"#
+);
 
 #[derive(Debug, Parser)]
 #[command(
